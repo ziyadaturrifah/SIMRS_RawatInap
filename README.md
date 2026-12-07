@@ -86,7 +86,8 @@ pindah kamar, dan pemulangan.
 `user`, `pasien` (+alergi, riwayat penyakit), `dokter`, `kamar` (1) - (N) `bed`, `rawat_inap`, `riwayat_bed`, `catatan`, `rme`.
 
 ## Deploy demo online gratis (PythonAnywhere)
-1. Tab **Databases**: buat password MySQL, lalu buat database (namanya otomatis berawalan `<username>$`, misalnya `<username>$simrs`).
+1. Akun gratis PythonAnywhere **tidak menyediakan MySQL** (hanya akun berbayar), jadi di sana aplikasi memakai
+   SQLite lewat `DB_BACKEND=sqlite` (lihat langkah 4). Di laptop tetap memakai MySQL XAMPP.
 2. Tab **Consoles** > Bash:
    ```
    git clone https://github.com/ziyadaturrifah/SIMRS_RawatInap.git
@@ -102,15 +103,17 @@ pindah kamar, dan pemulangan.
    path = "/home/<username>/SIMRS_RawatInap"
    if path not in sys.path:
        sys.path.insert(0, path)
-   os.environ["DATABASE_URL"] = "mysql+pymysql://<username>:<PASSWORD_MYSQL>@<username>.mysql.pythonanywhere-services.com/<username>$simrs"
+   os.environ["DB_BACKEND"] = "sqlite"
    os.environ["SECRET_KEY"] = "<teks-acak-panjang>"
    os.environ["SIMRS_ADMIN_PASSWORD"] = "<password-admin-baru>"
    os.environ["SIMRS_DOCTOR_PASSWORD"] = "<password-dokter-baru>"
    os.environ["SIMRS_NURSE_PASSWORD"] = "<password-perawat-baru>"
    from app import app as application
    ```
-   Jangan unggah atau bagikan isi file WSGI ini. Alamat host MySQL ada di tab Databases ("Database host address").
-5. Klik **Reload**. Tabel dan data contoh dibuat otomatis saat pertama diakses.
+   Jangan unggah atau bagikan isi file WSGI ini. Kalau memakai akun berbayar dengan MySQL, ganti baris `DB_BACKEND`
+   dengan `DATABASE_URL` berisi `mysql+pymysql://<username>:<password>@<username>.mysql.pythonanywhere-services.com/<username>%24simrs?charset=utf8mb4`.
+5. Klik **Reload**. Tabel dan data contoh dibuat otomatis (file `instance/simrs.db`) saat pertama diakses.
+   Akun gratis juga perlu menekan tombol **Run until 1 month from today** di tab Web setiap bulan.
 6. Setelah ada perubahan di GitHub: Bash console > `git pull`, lalu Reload di tab Web.
 
 **Demo saja:** jangan gunakan data pasien nyata atau informasi kesehatan sensitif.
