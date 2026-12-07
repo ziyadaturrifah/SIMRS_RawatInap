@@ -15,7 +15,21 @@ Dibuat dengan Python Flask, SQLAlchemy, MySQL (XAMPP), dan Bootstrap.
 3. Buka http://127.0.0.1:5000. Untuk mode debug Flask, isi `$env:FLASK_DEBUG = "1"` sebelum menjalankan.
 
 Saat pertama dijalankan, aplikasi **otomatis membuat database `simrs_rawat_inap`, semua tabel, dan data pasien dummy**.
-Bukti database ada: buka http://localhost/phpmyadmin, lihat database `simrs_rawat_inap` di kolom kiri.
+Bukti database ada: buka http://localhost/phpmyadmin. Di kolom kiri, klik tanda **+** pada grup **simrs**
+(phpMyAdmin mengelompokkan database yang namanya diawali `simrs_`), lalu pilih `simrs_rawat_inap`.
+
+Data dummy yang dibuat:
+
+| Data | Jumlah |
+|---|---|
+| Pasien | 30 (dewasa, lansia, dan anak; BPJS, asuransi, umum) |
+| Dokter | 30: 12 spesialis (Penyakit Dalam, Anak, Bedah Umum, Kebidanan dan Kandungan, Jantung, Saraf, Paru, Orthopedi, Urologi, Kulit dan Kelamin, Bedah Saraf, Anestesi), 2-3 dokter per spesialis, ditambah 3 dokter umum |
+| Kamar dan bed | 16 kamar, 40 bed (VIP, kelas 1, kelas 2, kelas 3) |
+| Rawat inap | 26 (20 sedang dirawat, 6 sudah pulang), dengan catatan harian |
+| Rekam medis (RME) | 44 catatan SOAP dengan kode ICD-10 (rawat inap, rawat jalan, IGD) |
+
+Data dummy hanya dibuat bila database masih kosong. Untuk mengulang dari awal, hapus database
+`simrs_rawat_inap` di phpMyAdmin (tab Operations > Drop the database), lalu jalankan lagi aplikasinya.
 
 Bawaan XAMPP adalah user `root` tanpa password. Bila MySQL kamu memakai password atau port lain, atur dulu
 variabel lingkungan sebelum `python app.py` (PowerShell):

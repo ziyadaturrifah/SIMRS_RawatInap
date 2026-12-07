@@ -87,6 +87,14 @@ ICD10 = [
     ("O82", "Persalinan dengan seksio sesarea"), ("R50.9", "Demam tidak spesifik"),
     ("R51", "Sakit kepala"), ("S82.2", "Fraktur tulang tibia"), ("D64.9", "Anemia"),
     ("J45.9", "Asma"), ("K21.9", "Penyakit refluks gastroesofagus"),
+    ("A15.0", "Tuberkulosis paru"), ("I63.9", "Stroke iskemik"), ("K74.6", "Sirosis hati"),
+    ("J44.1", "PPOK eksaserbasi akut"), ("R56.0", "Kejang demam"), ("J18.0", "Bronkopneumonia"),
+    ("N40", "Hiperplasia prostat"), ("O14.1", "Preeklampsia berat"), ("O80", "Persalinan spontan"),
+    ("K80.2", "Kolelitiasis"), ("K40.9", "Hernia inguinalis"), ("S06.0", "Komosio serebri / cedera kepala"),
+    ("N18.5", "Penyakit ginjal kronik stadium 5"), ("N20.0", "Batu ginjal"), ("L03.1", "Selulitis tungkai"),
+    ("G43.9", "Migren"), ("B36.0", "Pityriasis versicolor"), ("S93.4", "Sprain pergelangan kaki"),
+    ("S01.4", "Luka robek pipi/temporal"), ("Z34.0", "Pemeriksaan kehamilan normal"),
+    ("Z00.1", "Pemeriksaan kesehatan rutin anak"), ("R05", "Batuk"), ("R10.3", "Nyeri perut bawah"),
 ]
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
          "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -1042,131 +1050,273 @@ def seed():
         db.session.add(User(username=uname, password_hash=generate_password_hash(pw),
                             nama=nama, role=role))
 
+    # 12 spesialis (2-3 dokter tiap spesialis) ditambah dokter umum IGD/poli umum.
     dokter = [Dokter(nama=n, spesialis=s) for n, s in [
-        ("dr. Andi Prasetyo, Sp.PD", "Penyakit Dalam"), ("dr. Rina Kartika, Sp.A", "Anak"),
-        ("dr. Budi Hartono, Sp.B", "Bedah"), ("dr. Maya Lestari, Sp.OG", "Kebidanan dan Kandungan"),
-        ("dr. Hendra Wijaya, Sp.JP", "Jantung dan Pembuluh Darah")]]
+        ("dr. Andi Prasetyo, Sp.PD", "Penyakit Dalam"),                       # 0
+        ("dr. Rina Kartika, Sp.A", "Anak"),                                   # 1
+        ("dr. Budi Hartono, Sp.B", "Bedah Umum"),                             # 2
+        ("dr. Maya Lestari, Sp.OG", "Kebidanan dan Kandungan"),               # 3
+        ("dr. Hendra Wijaya, Sp.JP", "Jantung dan Pembuluh Darah"),           # 4
+        ("dr. Sri Rahayu, Sp.PD", "Penyakit Dalam"),                          # 5
+        ("dr. Yusuf Hidayat, Sp.PD-KGEH", "Penyakit Dalam"),                  # 6
+        ("dr. Anisa Putri, Sp.A", "Anak"),                                    # 7
+        ("dr. Fikri Maulana, Sp.A", "Anak"),                                  # 8
+        ("dr. Dimas Saputra, Sp.B", "Bedah Umum"),                            # 9
+        ("dr. Wulan Sari, Sp.OG", "Kebidanan dan Kandungan"),                 # 10
+        ("dr. Teguh Santoso, Sp.OG", "Kebidanan dan Kandungan"),              # 11
+        ("dr. Lukman Hakim, Sp.JP", "Jantung dan Pembuluh Darah"),            # 12
+        ("dr. Ratna Dewi, Sp.N", "Neurologi (Saraf)"),                        # 13
+        ("dr. Bambang Sutrisno, Sp.N", "Neurologi (Saraf)"),                  # 14
+        ("dr. Indah Permatasari, Sp.P", "Pulmonologi (Paru)"),                # 15
+        ("dr. Arif Rahman, Sp.P", "Pulmonologi (Paru)"),                      # 16
+        ("dr. Galih Pratama, Sp.OT", "Orthopedi dan Traumatologi"),           # 17
+        ("dr. Siska Amelia, Sp.OT", "Orthopedi dan Traumatologi"),            # 18
+        ("dr. Reza Firmansyah, Sp.U", "Urologi"),                             # 19
+        ("dr. Nanda Kurniawan, Sp.U", "Urologi"),                             # 20
+        ("dr. Putri Ayu Lestari, Sp.DVE", "Dermatologi dan Venereologi"),     # 21
+        ("dr. Laras Wijayanti, Sp.DVE", "Dermatologi dan Venereologi"),       # 22
+        ("dr. Hasan Basri, Sp.BS", "Bedah Saraf"),                            # 23
+        ("dr. Okta Wirawan, Sp.BS", "Bedah Saraf"),                           # 24
+        ("dr. Melinda Susanti, Sp.An", "Anestesiologi dan Terapi Intensif"),  # 25
+        ("dr. Gilang Ramadhan, Sp.An", "Anestesiologi dan Terapi Intensif"),  # 26
+        ("dr. Kurnia Sari", "Dokter Umum"),                                   # 27
+        ("dr. Rizky Aditya", "Dokter Umum"),                                  # 28
+        ("dr. Nadia Safitri", "Dokter Umum"),                                 # 29
+    ]]
+    db.session.add_all(dokter)
 
-    spesifikasi = [("Anggrek 101", "VIP", 900000, 1), ("Anggrek 102", "VIP", 900000, 1),
-                   ("Melati 201", "Kelas 1", 500000, 2), ("Melati 202", "Kelas 1", 500000, 2),
-                   ("Dahlia 301", "Kelas 2", 300000, 3), ("Dahlia 302", "Kelas 2", 300000, 3),
-                   ("Kenanga 401", "Kelas 3", 150000, 4), ("Kenanga 402", "Kelas 3", 150000, 4)]
-    beds = []
+    # 16 kamar, 40 bed: VIP 1 bed, kelas 1 dua bed, kelas 2 tiga bed, kelas 3 empat bed.
+    spesifikasi = ([(f"Anggrek {n}", "VIP", 900000, 1) for n in (101, 102, 103, 104)]
+                   + [(f"Melati {n}", "Kelas 1", 500000, 2) for n in (201, 202, 203, 204)]
+                   + [(f"Dahlia {n}", "Kelas 2", 300000, 3) for n in (301, 302, 303, 304)]
+                   + [(f"Kenanga {n}", "Kelas 3", 150000, 4) for n in (401, 402, 403, 404)])
+    bed_map = {}
     for nama, kelas, tarif, n in spesifikasi:
         k = Kamar(nama=nama, kelas=kelas, tarif=tarif)
         k.beds = [Bed(nomor=i) for i in range(1, n + 1)]
-        beds.extend(k.beds)
+        for b in k.beds:
+            bed_map[(nama, b.nomor)] = b
         db.session.add(k)
 
     data_pasien = [
-        ("Siti Aminah", "P", date(1978, 3, 14), "Jl. Merdeka No. 12, Malang", "081234560001", "O", "BPJS"),
-        ("Budi Santoso", "L", date(1965, 11, 2), "Jl. Pahlawan No. 45, Sidoarjo", "081234560002", "A", "BPJS"),
-        ("Dewi Lestari", "P", date(1992, 7, 21), "Jl. Mawar No. 3, Surabaya", "081234560003", "B", "Asuransi"),
-        ("Agus Wijaya", "L", date(1984, 1, 30), "Jl. Diponegoro No. 88, Gresik", "081234560004", "AB", "Umum"),
-        ("Rina Marlina", "P", date(2016, 5, 9), "Jl. Kenanga No. 7, Mojokerto", "081234560005", "A", "BPJS"),
-        ("Hadi Kusuma", "L", date(1958, 9, 17), "Jl. Veteran No. 21, Kediri", "081234560006", "O", "BPJS"),
-        ("Nur Aini", "P", date(1999, 12, 5), "Jl. Anggrek No. 19, Surabaya", "081234560007", "B", "Umum"),
-        ("Fajar Ramadhan", "L", date(1990, 4, 25), "Jl. Sudirman No. 60, Pasuruan", "081234560008", "O", "Asuransi"),
-        ("Lia Permata", "P", date(1987, 8, 11), "Jl. Cendana No. 5, Jombang", "081234560009", "A", "BPJS"),
-        ("Joko Susilo", "L", date(1952, 2, 3), "Jl. Gajah Mada No. 33, Madiun", "081234560010", "AB", "BPJS"),
-        ("Sri Wahyuni", "P", date(1971, 6, 28), "Jl. Melati No. 14, Blitar", "081234560011", "O", "Umum"),
-        ("Bayu Pratama", "L", date(2003, 10, 19), "Jl. Kartini No. 9, Surabaya", "081234560012", "B", "Umum"),
-        ("Eka Putri", "P", date(1995, 3, 2), "Jl. Flamboyan No. 27, Sidoarjo", "081234560013", "A", "Asuransi"),
-        ("Rudi Hartanto", "L", date(1969, 5, 15), "Jl. Pemuda No. 71, Probolinggo", "081234560014", "O", "BPJS"),
+        ("Siti Aminah", "P", date(1978, 3, 14), "Jl. Merdeka No. 12, Malang", "O", "BPJS"),
+        ("Budi Santoso", "L", date(1965, 11, 2), "Jl. Pahlawan No. 45, Sidoarjo", "A", "BPJS"),
+        ("Dewi Lestari", "P", date(1992, 7, 21), "Jl. Mawar No. 3, Surabaya", "B", "Asuransi"),
+        ("Agus Wijaya", "L", date(1984, 1, 30), "Jl. Diponegoro No. 88, Gresik", "AB", "Umum"),
+        ("Rina Marlina", "P", date(2016, 5, 9), "Jl. Kenanga No. 7, Mojokerto", "A", "BPJS"),
+        ("Hadi Kusuma", "L", date(1958, 9, 17), "Jl. Veteran No. 21, Kediri", "O", "BPJS"),
+        ("Nur Aini", "P", date(1999, 12, 5), "Jl. Anggrek No. 19, Surabaya", "B", "Umum"),
+        ("Fajar Ramadhan", "L", date(1990, 4, 25), "Jl. Sudirman No. 60, Pasuruan", "O", "Asuransi"),
+        ("Lia Permata", "P", date(1987, 8, 11), "Jl. Cendana No. 5, Jombang", "A", "BPJS"),
+        ("Joko Susilo", "L", date(1952, 2, 3), "Jl. Gajah Mada No. 33, Madiun", "AB", "BPJS"),
+        ("Sri Wahyuni", "P", date(1971, 6, 28), "Jl. Melati No. 14, Blitar", "O", "Umum"),
+        ("Bayu Pratama", "L", date(2003, 10, 19), "Jl. Kartini No. 9, Surabaya", "B", "Umum"),
+        ("Eka Putri", "P", date(1995, 3, 2), "Jl. Flamboyan No. 27, Sidoarjo", "A", "Asuransi"),
+        ("Rudi Hartanto", "L", date(1969, 5, 15), "Jl. Pemuda No. 71, Probolinggo", "O", "BPJS"),
+        ("Ahmad Fauzi", "L", date(1975, 8, 8), "Jl. Ahmad Yani No. 102, Surabaya", "O", "BPJS"),
+        ("Putri Rahmawati", "P", date(1998, 2, 17), "Jl. Teuku Umar No. 8, Malang", "A", "BPJS"),
+        ("Wahyu Nugroho", "L", date(1960, 12, 1), "Jl. Hayam Wuruk No. 56, Kediri", "B", "BPJS"),
+        ("Indah Sulistyowati", "P", date(1988, 9, 23), "Jl. Sumatra No. 40, Surabaya", "O", "Asuransi"),
+        ("Dimas Aditya", "L", date(2019, 4, 12), "Jl. Kalimantan No. 15, Sidoarjo", "A", "BPJS"),
+        ("Kartini Handayani", "P", date(1949, 11, 30), "Jl. Panglima Sudirman No. 3, Tuban", "AB", "BPJS"),
+        ("Yoga Pratama", "L", date(2001, 7, 4), "Jl. Raya Darmo No. 77, Surabaya", "B", "Umum"),
+        ("Ayu Kusumawati", "P", date(1993, 1, 27), "Jl. Imam Bonjol No. 11, Malang", "O", "Asuransi"),
+        ("Slamet Riyadi", "L", date(1955, 3, 19), "Jl. Brawijaya No. 25, Lamongan", "A", "BPJS"),
+        ("Nabila Azzahra", "P", date(2021, 10, 2), "Jl. Mangga No. 6, Gresik", "O", "BPJS"),
+        ("Hendro Saputro", "L", date(1980, 6, 14), "Jl. Basuki Rahmat No. 90, Surabaya", "B", "Asuransi"),
+        ("Ratih Purwasih", "P", date(1983, 12, 9), "Jl. Jaksa Agung Suprapto No. 18, Malang", "A", "Umum"),
+        ("Arif Setiawan", "L", date(1972, 5, 22), "Jl. Ngagel Jaya No. 31, Surabaya", "O", "BPJS"),
+        ("Mega Safitri", "P", date(1996, 8, 30), "Jl. Rungkut Asri No. 12, Surabaya", "B", "BPJS"),
+        ("Bambang Irawan", "L", date(1963, 2, 11), "Jl. Wahidin No. 47, Pasuruan", "AB", "BPJS"),
+        ("Citra Anggraini", "P", date(1990, 11, 5), "Jl. Kusuma Bangsa No. 9, Mojokerto", "A", "Asuransi"),
     ]
     pasien = []
-    for i, (n, jk, lahir, alamat, tel, gol, pj) in enumerate(data_pasien, 1):
+    for i, (n, jk, lahir, alamat, gol, pj) in enumerate(data_pasien, 1):
         p = Pasien(no_rm=f"RM-{i:06d}", nama=n, jenis_kelamin=jk, tgl_lahir=lahir,
-                   alamat=alamat, telepon=tel, gol_darah=gol, penjamin=pj)
+                   alamat=alamat, telepon=f"0812345600{i:02d}", gol_darah=gol, penjamin=pj)
         pasien.append(p)
         db.session.add(p)
     for i, (alergi, riwayat) in {
         0: ("Tidak ada alergi obat", "Hipertensi sejak 2019, kontrol rutin"),
         1: ("Alergi penisilin (ruam)", "Hipertensi dan dislipidemia sejak 2015"),
+        2: ("Tidak ada alergi", "Riwayat seksio sesarea tahun 2020"),
         3: ("Alergi seafood", "Tidak ada riwayat penyakit kronis"),
         4: ("Tidak ada alergi", "Imunisasi dasar lengkap"),
         5: ("Alergi sulfa", "Diabetes melitus tipe 2 sejak 2012"),
+        6: ("Tidak ada alergi", "Tidak ada riwayat penyakit kronis"),
+        8: ("Alergi amoksisilin (gatal)", "Asma ringan saat kecil"),
         9: ("Tidak ada alergi", "Riwayat merokok 30 tahun, hipertensi"),
         10: ("Alergi debu", "Asma sejak remaja"),
         12: ("Alergi ibuprofen (sesak)", "Gastritis kronis"),
+        13: ("Tidak ada alergi", "Hipertensi sejak 2018"),
+        14: ("Tidak ada alergi", "Hipertensi tidak terkontrol, dislipidemia"),
+        16: ("Tidak ada alergi", "Hepatitis B kronis sejak 2010"),
+        18: ("Alergi telur", "Riwayat kejang demam usia 2 tahun, imunisasi lengkap"),
+        19: ("Alergi kodein", "PPOK, mantan perokok berat, hipertensi"),
+        21: ("Tidak ada alergi", "Kehamilan pertama, ANC rutin di bidan"),
+        22: ("Tidak ada alergi", "Diabetes melitus tipe 2, hipertensi"),
+        23: ("Tidak ada alergi", "Imunisasi dasar lengkap, BBLR saat lahir"),
+        24: ("Alergi metamizol", "Obesitas, dislipidemia"),
+        26: ("Tidak ada alergi", "Kontak serumah dengan penderita TB"),
+        27: ("Alergi kacang", "Tidak ada riwayat penyakit kronis"),
+        28: ("Alergi kontras iodin", "Penyakit ginjal kronik, hemodialisis 2x seminggu sejak 2023"),
+        29: ("Tidak ada alergi", "Riwayat batu ginjal tahun 2022"),
     }.items():
         pasien[i].alergi, pasien[i].riwayat_penyakit = alergi, riwayat
     db.session.flush()
 
     sekarang = datetime.now()
-    # (pasien, dokter, bed, hari lalu, diagnosa, lama rawat bila sudah pulang atau None)
+    # (pasien, dokter, (kamar, bed), hari lalu, diagnosa, ICD-10, rencana, resep, tindakan,
+    #  (TD, nadi, suhu, RR, SpO2), lama rawat bila sudah pulang atau None, cara pulang)
     kasus = [
-        (0, 0, 4, 3, "Demam berdarah dengue (DBD) grade II", None),
-        (1, 4, 2, 5, "Gagal jantung kongestif", None),
-        (2, 3, 0, 1, "Pasca persalinan sesar", None),
-        (3, 2, 9, 2, "Fraktur tibia dekstra, pasca operasi", None),
-        (4, 1, 14, 2, "Gastroenteritis akut dengan dehidrasi sedang", None),
-        (5, 0, 5, 6, "Diabetes melitus tipe 2 tidak terkontrol", None),
-        (6, 0, 10, 1, "Tifoid (demam tifoid)", None),
-        (9, 4, 3, 4, "Infark miokard akut", None),
-        (7, 2, 11, 9, "Apendisitis akut, pasca apendektomi", 4),
-        (8, 0, 15, 12, "Pneumonia komunitas", 5),
+        (0, 0, ("Dahlia 301", 1), 3, "Demam berdarah dengue (DBD) grade II", "A91",
+         "Rawat inap, pantau trombosit dan hematokrit tiap 12 jam", "Infus RL 500 ml/8 jam; Paracetamol 500 mg 3x1",
+         "Pemasangan infus, cek darah lengkap serial", ("110/70", 96, 38.6, 20, 98), None, None),
+        (1, 4, ("Melati 201", 1), 5, "Gagal jantung kongestif NYHA III", "I50.0",
+         "Batasi cairan 1,5 L/hari, monitor balans cairan dan EKG", "Furosemid 40 mg IV 2x1; Captopril 12,5 mg 2x1; Spironolakton 25 mg 1x1",
+         "Pemasangan oksigen nasal 3 L/menit, EKG, foto toraks", ("150/90", 104, 36.7, 24, 93), None, None),
+        (2, 3, ("Anggrek 101", 1), 1, "Pasca persalinan seksio sesarea", "O82",
+         "Mobilisasi dini, rawat luka operasi, edukasi menyusui", "Asam mefenamat 500 mg 3x1; Cefadroxil 500 mg 2x1",
+         "Seksio sesarea, perawatan luka", ("120/80", 88, 36.9, 18, 99), None, None),
+        (3, 17, ("Dahlia 302", 1), 2, "Fraktur tibia dekstra, pasca ORIF", "S82.2",
+         "Imobilisasi, kontrol nyeri, fisioterapi bertahap", "Ketorolac 30 mg IV 3x1; Ceftriaxone 1 g IV 2x1",
+         "Open reduction internal fixation (ORIF)", ("125/80", 90, 37.2, 18, 98), None, None),
+        (4, 1, ("Kenanga 401", 1), 2, "Gastroenteritis akut dengan dehidrasi sedang", "A09",
+         "Rehidrasi, diet lunak, pantau frekuensi diare", "Zinc 20 mg 1x1; Oralit setiap diare; Infus KaEN 3B",
+         "Pemasangan infus, cek elektrolit", ("100/60", 118, 37.9, 26, 98), None, None),
+        (5, 5, ("Melati 201", 2), 6, "Diabetes melitus tipe 2 dengan hiperglikemia", "E11.9",
+         "Atur diet DM 1700 kkal, koreksi gula darah, edukasi", "Insulin aspart sesuai skala; Insulin glargine 10 IU malam",
+         "Cek gula darah 4x sehari", ("140/90", 92, 36.8, 20, 97), None, None),
+        (6, 0, ("Dahlia 303", 1), 1, "Demam tifoid", "A01.0",
+         "Tirah baring, diet lunak, observasi demam", "Ceftriaxone 2 g IV 1x1; Paracetamol 500 mg 3x1",
+         "Pemasangan infus, tes Widal dan Tubex", ("110/70", 84, 38.9, 20, 98), None, None),
+        (9, 12, ("Anggrek 102", 1), 4, "Infark miokard akut (STEMI anterior)", "I21.9",
+         "Monitor EKG kontinu, rencana angiografi koroner", "Aspirin 80 mg 1x1; Clopidogrel 75 mg 1x1; Atorvastatin 40 mg 1x1",
+         "EKG 12 lead serial, cek troponin", ("140/85", 98, 36.6, 22, 95), None, None),
+        (14, 13, ("Melati 202", 1), 3, "Stroke iskemik akut, hemiparesis kanan", "I63.9",
+         "Posisi kepala 30 derajat, fisioterapi, cegah aspirasi", "Aspirin 160 mg 1x1; Citicoline 500 mg IV 2x1; Amlodipin 10 mg 1x1",
+         "CT scan kepala tanpa kontras", ("170/100", 86, 36.8, 20, 96), None, None),
+        (16, 6, ("Kenanga 402", 1), 7, "Sirosis hati dengan asites", "K74.6",
+         "Diet rendah garam, pantau lingkar perut dan berat badan harian", "Spironolakton 100 mg 1x1; Propranolol 10 mg 2x1; Laktulosa sirup 3x15 ml",
+         "Parasentesis diagnostik, USG abdomen", ("100/70", 88, 36.7, 20, 97), None, None),
+        (19, 15, ("Melati 203", 1), 4, "PPOK eksaserbasi akut", "J44.1",
+         "Oksigen target SpO2 88-92%, nebulisasi, fisioterapi dada", "Nebulisasi salbutamol-ipratropium 3x1; Metilprednisolon 62,5 mg IV 1x1",
+         "Nebulisasi, analisa gas darah", ("140/80", 102, 37.4, 26, 90), None, None),
+        (18, 7, ("Kenanga 401", 2), 2, "Kejang demam sederhana", "R56.0",
+         "Observasi kejang, kompres hangat, edukasi orang tua", "Paracetamol sirup 160 mg 4x1; Diazepam rektal 5 mg bila kejang",
+         "Pemasangan infus, cek darah lengkap", ("90/60", 120, 38.7, 28, 98), None, None),
+        (23, 8, ("Kenanga 401", 3), 1, "Bronkopneumonia", "J18.0",
+         "Oksigen bila sesak, nebulisasi, pantau tanda distres napas", "Ampisilin 200 mg IV 4x1; Gentamisin 20 mg IV 1x1; Nebulisasi NaCl 3%",
+         "Foto toraks, nebulisasi", ("90/60", 132, 38.3, 40, 94), None, None),
+        (22, 19, ("Dahlia 304", 1), 2, "Benign prostatic hyperplasia, pasca TURP", "N40",
+         "Irigasi kateter kontinu, pantau warna urin", "Ceftriaxone 1 g IV 2x1; Tamsulosin 0,4 mg 1x1",
+         "Transurethral resection of the prostate (TURP)", ("135/85", 82, 36.9, 18, 98), None, None),
+        (21, 10, ("Anggrek 103", 1), 2, "Preeklampsia berat, hamil 36 minggu", "O14.1",
+         "Pantau tekanan darah tiap jam, terminasi kehamilan bila memburuk", "MgSO4 sesuai protokol; Nifedipin 10 mg 3x1",
+         "CTG, cek protein urin", ("165/110", 96, 36.8, 20, 98), None, None),
+        (24, 9, ("Melati 204", 1), 1, "Kolelitiasis simptomatik", "K80.2",
+         "Puasa pra operasi, rencana kolesistektomi laparoskopi", "Ketorolac 30 mg IV 3x1; Ceftriaxone 1 g IV 1x1",
+         "USG abdomen, konsul anestesi", ("130/80", 90, 37.3, 20, 98), None, None),
+        (20, 23, ("Anggrek 104", 1), 2, "Cedera kepala sedang pasca kecelakaan lalu lintas", "S06.0",
+         "Observasi GCS tiap jam, posisi kepala 30 derajat", "Ceftriaxone 1 g IV 2x1; Ranitidin 50 mg IV 2x1; Paracetamol 1 g IV 3x1",
+         "CT scan kepala, jahit luka robek", ("120/80", 76, 37.0, 18, 98), None, None),
+        (26, 16, ("Kenanga 403", 1), 5, "Tuberkulosis paru kasus baru", "A15.0",
+         "Mulai OAT kategori 1, edukasi etika batuk, isolasi", "OAT FDC 4 tablet 1x1; Vitamin B6 10 mg 1x1",
+         "Tes cepat molekuler (TCM) sputum, foto toraks", ("120/80", 94, 37.8, 22, 95), None, None),
+        (28, 5, ("Kenanga 403", 2), 3, "Penyakit ginjal kronik stadium 5", "N18.5",
+         "Hemodialisis terjadwal, batasi cairan dan kalium", "Asam folat 1 mg 1x1; CaCO3 500 mg 3x1; Eritropoietin 3000 IU 2x/minggu",
+         "Hemodialisis", ("160/95", 88, 36.6, 22, 96), None, None),
+        (27, 21, ("Dahlia 302", 2), 2, "Selulitis tungkai kiri", "L03.1",
+         "Elevasi tungkai, tandai batas kemerahan, kompres", "Cefazolin 1 g IV 3x1; Paracetamol 500 mg 3x1",
+         "Perawatan luka, cek darah lengkap", ("120/70", 92, 38.1, 20, 98), None, None),
+        # Pasien yang sudah pulang
+        (7, 2, ("Dahlia 301", 2), 9, "Apendisitis akut, pasca apendektomi", "K35.8",
+         "Pasca apendektomi, mobilisasi dan diet bertahap", "Ceftriaxone 1 g IV 2x1; Ketorolac 30 mg IV 3x1",
+         "Apendektomi", ("120/80", 92, 37.9, 20, 98), 4, "Sembuh"),
+        (8, 15, ("Kenanga 404", 1), 12, "Pneumonia komunitas", "J18.9",
+         "Oksigen bila SpO2 < 94%, antibiotik sesuai pedoman", "Levofloksasin 750 mg 1x1; Ambroksol 30 mg 3x1",
+         "Foto toraks, kultur sputum", ("110/70", 104, 38.8, 26, 93), 5, "Sembuh"),
+        (10, 16, ("Melati 202", 2), 15, "Asma eksaserbasi akut sedang", "J45.9",
+         "Nebulisasi tiap 6 jam, oksigen, evaluasi peak flow", "Nebulisasi salbutamol 3x1; Metilprednisolon 4 mg 3x1",
+         "Nebulisasi", ("130/80", 108, 36.9, 28, 92), 3, "Membaik"),
+        (12, 11, ("Dahlia 303", 2), 20, "Persalinan spontan pervaginam", "O80",
+         "Observasi kala IV, edukasi menyusui", "Asam mefenamat 500 mg 3x1; Tablet tambah darah 1x1",
+         "Pertolongan persalinan normal", ("120/80", 86, 36.8, 18, 99), 2, "Sembuh"),
+        (25, 9, ("Melati 203", 2), 25, "Hernia inguinalis lateralis dekstra, pasca herniorafi", "K40.9",
+         "Mobilisasi bertahap, hindari mengangkat beban berat", "Cefadroxil 500 mg 2x1; Asam mefenamat 500 mg 3x1",
+         "Herniorafi", ("125/80", 80, 36.7, 18, 99), 3, "Sembuh"),
+        (29, 20, ("Dahlia 304", 2), 18, "Batu ginjal kiri, pasca ureteroskopi", "N20.0",
+         "Minum air putih 2-3 L/hari, kontrol USG 2 minggu", "Ciprofloxacin 500 mg 2x1; Natrium diklofenak 50 mg 2x1",
+         "Ureteroskopi dan litotripsi laser", ("130/80", 84, 36.8, 18, 98), 3, "Membaik"),
     ]
-    RME_KASUS = {
-        0: ("A91", "Rawat inap, pantau trombosit dan hematokrit tiap 12 jam", "Infus RL 500 ml; Paracetamol 500 mg 3x1"),
-        1: ("I50.0", "Batasi cairan, monitor balans cairan dan EKG", "Furosemid 40 mg 1x1; Captopril 12,5 mg 2x1"),
-        2: ("O82", "Mobilisasi dini, rawat luka operasi", "Asam mefenamat 500 mg 3x1; Cefadroxil 500 mg 2x1"),
-        3: ("S82.2", "Imobilisasi, kontrol nyeri, fisioterapi bertahap", "Ketorolac 30 mg IV 3x1; Ceftriaxone 1 g IV 2x1"),
-        4: ("A09", "Rehidrasi, diet lunak, pantau frekuensi diare", "Zinc 20 mg 1x1; Oralit setiap diare"),
-        5: ("E11.9", "Atur diet DM, koreksi gula darah, edukasi", "Insulin aspart sesuai skala; Metformin 500 mg 2x1"),
-        6: ("A01.0", "Tirah baring, diet lunak, observasi demam", "Ceftriaxone 2 g IV 1x1; Paracetamol 500 mg 3x1"),
-        9: ("I21.9", "Monitor EKG kontinu, rencana angiografi koroner", "Aspirin 80 mg 1x1; Clopidogrel 75 mg 1x1; Atorvastatin 40 mg 1x1"),
-        7: ("K35.8", "Pasca apendektomi, mobilisasi dan diet bertahap", "Ceftriaxone 1 g IV 2x1; Ketorolac 30 mg IV 3x1"),
-        8: ("J18.9", "Oksigen bila SpO2 < 94%, antibiotik sesuai pedoman", "Levofloksasin 750 mg 1x1; Ambroksol 30 mg 3x1"),
-    }
-    for pi, di, bi, hari, diag, lama in kasus:
+    instruksi_harian = [("Mual dan lemas", "Lanjutkan infus dan obat sesuai advis"),
+                        ("Nyeri berkurang, nafsu makan membaik", "Diet lunak, pantau cairan masuk dan keluar"),
+                        ("Keluhan membaik, mulai mobilisasi", "Evaluasi ulang saat visite besok pagi")]
+    for pi, di, (kamar_nm, bed_no), hari, diag, icd, rencana, resep, tindakan, vital, lama, cara in kasus:
+        td, nadi, suhu, rr, spo2 = vital
+        bed = bed_map[(kamar_nm, bed_no)]
         masuk = (sekarang - timedelta(days=hari)).replace(hour=9, minute=20, second=0, microsecond=0)
         r = RawatInap(no_rawat=f"RI-{masuk:%Y%m%d}-{pi + 1:03d}", pasien=pasien[pi],
                       dokter=dokter[di], tgl_masuk=masuk, diagnosa_awal=diag)
-        rb = RiwayatBed(bed=beds[bi], mulai=masuk, tarif=beds[bi].kamar.tarif)
+        rb = RiwayatBed(bed=bed, mulai=masuk, tarif=bed.kamar.tarif)
         r.riwayat_bed.append(rb)
         for h in range(min(hari, 3) if lama is None else 2):
+            keluhan, instruksi = instruksi_harian[h % 3]
             r.catatan.append(Catatan(
                 waktu=masuk + timedelta(days=h, hours=5), penulis_id=3 if h % 2 == 0 else 2,
-                suhu=round(36.4 + (h * 0.4) % 1.8, 1), tekanan_darah=["120/80", "130/85", "110/70"][h % 3],
-                nadi=78 + h * 4, keluhan=["Mual dan lemas", "Nyeri berkurang, nafsu makan membaik",
-                                          "Keluhan membaik, mulai mobilisasi"][h % 3],
-                instruksi=["Lanjutkan infus dan obat oral", "Diet lunak, pantau cairan",
-                           "Evaluasi ulang besok pagi"][h % 3]))
-        icd, rencana, resep = RME_KASUS[pi]
+                suhu=round(max(36.5, suhu - h * 0.6), 1), tekanan_darah=td if h == 0 else ["130/85", "120/80"][h % 2],
+                nadi=max(80, nadi - h * 6), keluhan=keluhan, instruksi=instruksi))
         r.rme.append(Rme(
             pasien=pasien[pi], dokter=dokter[di], penulis_id=2, waktu=masuk + timedelta(hours=1),
             jenis="Rawat inap", keluhan=f"Pasien masuk untuk perawatan dengan diagnosa awal: {diag}.",
-            tekanan_darah="120/80", nadi=84, suhu=37.8, respirasi=20, spo2=97,
-            berat_badan=60 + pi, tinggi_badan=160 + pi,
+            tekanan_darah=td, nadi=nadi, suhu=suhu, respirasi=rr, spo2=spo2,
+            berat_badan=(14 + pi % 5) if pasien[pi].umur < 12 else 55 + pi % 20,
+            tinggi_badan=(95 + pi % 10) if pasien[pi].umur < 12 else 155 + pi % 15,
             pemeriksaan="Keadaan umum sedang, kesadaran compos mentis. Pemeriksaan fisik sesuai diagnosa.",
-            kode_icd=icd, diagnosa=diag, rencana=rencana, tindakan="Pemasangan infus dan observasi tanda vital",
-            resep=resep))
+            kode_icd=icd, diagnosa=diag, rencana=rencana, tindakan=tindakan, resep=resep))
         if lama is not None:
             keluar = masuk + timedelta(days=lama, hours=3)
             rb.selesai = keluar
             r.tgl_keluar, r.status = keluar, "pulang"
-            r.cara_pulang = "Sembuh"
+            r.cara_pulang = cara
             r.ringkasan_pulang = "Kondisi stabil, kontrol rawat jalan 1 minggu."
             r.total_biaya = rb.biaya
         db.session.add(r)
+
+    # (pasien, dokter, hari lalu, jenis, keluhan, ICD-10, diagnosa, rencana, resep)
     rawat_jalan = [
-        (10, 0, 6, "Batuk pilek dan nyeri tenggorokan 3 hari", "J06.9", "Infeksi saluran napas atas akut", "Istirahat, banyak minum", "Paracetamol 500 mg 3x1; CTM 4 mg 2x1"),
-        (11, 0, 12, "Nyeri ulu hati, mual setelah makan pedas", "K30", "Dispepsia", "Hindari makanan pedas dan asam", "Omeprazol 20 mg 2x1; Antasida 3x1"),
-        (12, 0, 20, "Perut perih dan sering sendawa", "K29.7", "Gastritis", "Makan teratur, kurangi kopi", "Lansoprazol 30 mg 1x1; Sukralfat sirup 3x1"),
-        (13, 4, 8, "Pusing dan tengkuk berat", "I10", "Hipertensi esensial", "Diet rendah garam, kontrol 2 minggu", "Amlodipin 10 mg 1x1"),
-        (5, 0, 40, "Kontrol rutin diabetes, kadang lemas", "E11.9", "Diabetes melitus tipe 2", "Cek HbA1c, edukasi diet", "Metformin 500 mg 2x1; Glimepirid 2 mg 1x1"),
-        (3, 2, 30, "Gatal dan ruam kemerahan di lengan", "L30.9", "Dermatitis", "Hindari alergen, gunakan pelembap", "Cetirizin 10 mg 1x1; Hidrokortison krim 1%"),
-        (7, 1, 18, "Nyeri berkemih dan sering BAK", "N39.0", "Infeksi saluran kemih", "Perbanyak minum air putih", "Ciprofloxacin 500 mg 2x1"),
+        (10, 27, 6, "Rawat jalan", "Batuk pilek dan nyeri tenggorokan 3 hari", "J06.9", "Infeksi saluran napas atas akut", "Istirahat, banyak minum", "Paracetamol 500 mg 3x1; CTM 4 mg 2x1"),
+        (11, 28, 12, "Rawat jalan", "Nyeri ulu hati, mual setelah makan pedas", "K30", "Dispepsia", "Hindari makanan pedas dan asam", "Omeprazol 20 mg 2x1; Antasida 3x1"),
+        (12, 6, 20, "Rawat jalan", "Perut perih dan sering sendawa", "K29.7", "Gastritis", "Makan teratur, kurangi kopi", "Lansoprazol 30 mg 1x1; Sukralfat sirup 3x1"),
+        (13, 12, 8, "Rawat jalan", "Pusing dan tengkuk berat", "I10", "Hipertensi esensial", "Diet rendah garam, kontrol 2 minggu", "Amlodipin 10 mg 1x1"),
+        (5, 5, 40, "Rawat jalan", "Kontrol rutin diabetes, kadang lemas", "E11.9", "Diabetes melitus tipe 2", "Cek HbA1c, edukasi diet", "Metformin 500 mg 2x1; Glimepirid 2 mg 1x1"),
+        (3, 21, 30, "Rawat jalan", "Gatal dan ruam kemerahan di lengan", "L30.9", "Dermatitis", "Hindari alergen, gunakan pelembap", "Cetirizin 10 mg 1x1; Hidrokortison krim 1%"),
+        (7, 19, 18, "Rawat jalan", "Nyeri berkemih dan sering BAK", "N39.0", "Infeksi saluran kemih", "Perbanyak minum air putih", "Ciprofloxacin 500 mg 2x1"),
+        (15, 10, 14, "Rawat jalan", "Kontrol kehamilan 28 minggu, tidak ada keluhan", "Z34.0", "Pemeriksaan kehamilan normal", "Kontrol tiap 2 minggu, USG bulan depan", "Tablet tambah darah 1x1; Kalsium 500 mg 1x1"),
+        (17, 14, 10, "Rawat jalan", "Sakit kepala berdenyut sebelah kiri, mual", "G43.9", "Migren", "Catat pencetus, tidur cukup", "Paracetamol 1 g bila nyeri; Flunarizin 5 mg 1x1 malam"),
+        (17, 22, 33, "Rawat jalan", "Bercak putih bersisik di punggung", "B36.0", "Pityriasis versicolor", "Jaga kulit tetap kering", "Ketokonazol krim 2%; Ketokonazol sampo 2x seminggu"),
+        (11, 18, 4, "IGD", "Nyeri pergelangan kaki kanan setelah terkilir saat futsal", "S93.4", "Sprain pergelangan kaki", "RICE, kontrol poli orthopedi 1 minggu", "Natrium diklofenak 50 mg 2x1"),
+        (20, 29, 3, "IGD", "Luka robek di pelipis kiri setelah jatuh dari motor", "S01.4", "Vulnus laceratum regio temporal", "Rawat luka, observasi tanda cedera kepala", "Asam mefenamat 500 mg 3x1; Amoksisilin 500 mg 3x1"),
+        (19, 4, 45, "Rawat jalan", "Kontrol hipertensi, kaki sedikit bengkak", "I10", "Hipertensi esensial", "Diet rendah garam, cek fungsi ginjal", "Amlodipin 5 mg 1x1; Candesartan 8 mg 1x1"),
+        (22, 0, 60, "Rawat jalan", "Kontrol diabetes dan tekanan darah", "E11.9", "Diabetes melitus tipe 2", "Cek gula darah puasa dan HbA1c", "Metformin 500 mg 3x1; Amlodipin 5 mg 1x1"),
+        (25, 27, 35, "IGD", "Nyeri perut kanan bawah hilang timbul", "R10.3", "Nyeri perut kanan bawah, suspek hernia", "Konsul bedah umum, USG inguinal", "Paracetamol 500 mg 3x1"),
+        (23, 1, 28, "Rawat jalan", "Imunisasi dan pemeriksaan tumbuh kembang", "Z00.1", "Pemeriksaan kesehatan rutin anak", "Lanjut imunisasi sesuai jadwal", "-"),
+        (26, 15, 7, "Rawat jalan", "Batuk lebih dari 3 minggu, keringat malam", "R05", "Batuk kronik, suspek TB paru", "Tes cepat molekuler sputum, foto toraks", "Ambroksol 30 mg 3x1"),
+        (29, 20, 60, "Rawat jalan", "Nyeri pinggang kiri menjalar ke perut bawah", "N20.0", "Batu ginjal kiri", "USG ginjal, rencana ureteroskopi", "Natrium diklofenak 50 mg 2x1; Tamsulosin 0,4 mg 1x1"),
     ]
-    for pi, di, hari_lalu, keluhan, icd, diag, rencana, resep in rawat_jalan:
+    for pi, di, hari_lalu, jenis, keluhan, icd, diag, rencana, resep in rawat_jalan:
+        p = pasien[pi]
+        anak = p.umur < 12
         db.session.add(Rme(
-            pasien=pasien[pi], dokter=dokter[di], penulis_id=2, jenis="Rawat jalan",
+            pasien=p, dokter=dokter[di], penulis_id=2, jenis=jenis,
             waktu=(sekarang - timedelta(days=hari_lalu)).replace(hour=10, minute=15, second=0, microsecond=0),
-            keluhan=keluhan, tekanan_darah="130/80" if icd == "I10" else "120/80", nadi=80,
-            suhu=36.8, respirasi=18, spo2=98, berat_badan=62 + pi, tinggi_badan=158 + pi,
+            keluhan=keluhan, tekanan_darah=("90/60" if anak else "150/90" if icd == "I10" else "120/80"),
+            nadi=110 if anak else 82, suhu=36.8, respirasi=24 if anak else 18, spo2=98,
+            berat_badan=(14 + pi % 5) if anak else 55 + pi % 20,
+            tinggi_badan=(95 + pi % 10) if anak else 155 + pi % 15,
             pemeriksaan="Keadaan umum baik, tidak tampak sakit berat.", kode_icd=icd,
-            diagnosa=diag, rencana=rencana, tindakan="-", resep=resep))
+            diagnosa=diag, rencana=rencana, tindakan="-" if jenis != "IGD" else "Perawatan luka/imobilisasi sesuai kasus",
+            resep=resep))
     db.session.commit()
 
 
