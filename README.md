@@ -78,6 +78,19 @@ pindah kamar, dan pemulangan.
 - Satu catatan memakai format **SOAP**: keluhan (S), tanda vital dan pemeriksaan (O), diagnosa dengan kode ICD-10 (A), rencana, tindakan, dan resep (P). BMI dihitung otomatis.
 - Catatan bisa dikaitkan dengan rawat inap, dicetak, dan diubah oleh penulisnya atau admin. Hanya admin yang bisa menghapus.
 
+### Pengiriman hasil pemeriksaan ke SATUSEHAT
+- Dari detail RME, tombol **Kirim SATUSEHAT** mengirim tanda vital dan narasi pemeriksaan fisik sebagai FHIR R4 `Observation`.
+- Isi **IHS Number SATUSEHAT** pada data pasien, serta **ID Encounter** dan **IHS Number praktisi** pada RME. ID tersebut harus berasal dari pemetaan SATUSEHAT yang sah; nomor rekam medis lokal tidak bisa menggantikannya.
+- Atur kredensial berikut di environment aplikasi. Default-nya sandbox; produksi hanya dipilih dengan `SATUSEHAT_ENV=production`.
+   ```powershell
+   $env:SATUSEHAT_CLIENT_ID = "..."
+   $env:SATUSEHAT_CLIENT_SECRET = "..."
+   $env:SATUSEHAT_ORGANIZATION_ID = "..."
+   $env:SATUSEHAT_ENV = "sandbox"
+   ```
+- Untuk endpoint khusus, aplikasi juga menerima `SATUSEHAT_FHIR_URL` dan `SATUSEHAT_AUTH_URL`. Jangan simpan kredensial di repository atau gunakan data pasien nyata pada sandbox/demo.
+- Status dan ID resource tersimpan. Jika nilai RME berubah, pengiriman berikutnya memperbarui resource yang sama; pengiriman parsial dapat dilanjutkan.
+
 ## Alur rawat inap
 1. Daftarkan pasien. 2. Terima pasien (pilih dokter dan bed). 3. Catat perkembangan harian dan RME, pindah kamar bila perlu.
 4. Pulangkan pasien: bed kosong lagi, total biaya kamar tersimpan.

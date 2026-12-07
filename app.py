@@ -14,6 +14,8 @@ SIMRS_DOCTOR_PASSWORD, dan SIMRS_NURSE_PASSWORD bila diisi.
 import os
 import re
 import secrets
+import hashlib
+import json
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 from datetime import date, datetime, time, timedelta
 from functools import wraps
@@ -21,8 +23,9 @@ from functools import wraps
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
+from satusehat import build_observations, get_access_token, satusehat_config, send_observation
 
 def tentukan_database():
     """Kembalikan (uri, nama_backend). Urutan: DATABASE_URL, SQLite (bila diminta), MySQL XAMPP."""
@@ -124,6 +127,7 @@ class Pasien(db.Model):
     penjamin = db.Column(db.String(20), default="Umum")
     alergi = db.Column(db.String(255))            # data RME: alergi obat/makanan
     riwayat_penyakit = db.Column(db.Text)         # data RME: riwayat penyakit dahulu
+    satusehat_ihs_id = db.Column(db.String(64))
     rme = db.relationship("Rme", back_populates="pasien", order_by="Rme.waktu.desc()")
     rawat = db.relationship("RawatInap", back_populates="pasien",
                             order_by="RawatInap.tgl_masuk.desc()")
@@ -277,6 +281,12 @@ class Rme(db.Model):
     rencana = db.Column(db.Text)
     tindakan = db.Column(db.Text)
     resep = db.Column(db.Text)
+    satusehat_encounter_id = db.Column(db.String(64))
+    satusehat_practitioner_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), default="belum dikirim")
+    satusehat_dikirim_pada = db.Column(db.DateTime)
+    satusehat_response = db.Column(db.Text)
+    satusehat_observation_ids = db.Column(db.Text)
     pasien = db.relationship("Pasien", back_populates="rme")
     rawat = db.relationship("RawatInap", back_populates="rme")
     dokter = db.relationship("Dokter")
@@ -488,6 +498,7 @@ def _isi_pasien(p, f, lahir):
     p.penjamin = f.get("penjamin") if f.get("penjamin") in PENJAMIN else "Umum"
     p.alergi = f.get("alergi", "").strip()[:255]
     p.riwayat_penyakit = f.get("riwayat_penyakit", "").strip()
+    p.satusehat_ihs_id = f.get("satusehat_ihs_id", "").strip()[:64] or None
 
 
 @app.route("/pasien/baru", methods=["GET", "POST"])
@@ -530,7 +541,8 @@ def pasien_ubah(id):
     form = dict(nama=p.nama, jenis_kelamin=p.jenis_kelamin,
                 tgl_lahir=p.tgl_lahir.isoformat(), alamat=p.alamat, telepon=p.telepon,
                 gol_darah=p.gol_darah, penjamin=p.penjamin, alergi=p.alergi,
-                riwayat_penyakit=p.riwayat_penyakit)
+                riwayat_penyakit=p.riwayat_penyakit,
+                satusehat_ihs_id=p.satusehat_ihs_id)
     return render_template("pasien_form.html", pasien=p, form=form)
 
 
@@ -889,6 +901,8 @@ def _baca_rme(f, pasien):
     if not d["diagnosa"]:
         errors.append("Diagnosa wajib diisi.")
     d["kode_icd"] = f.get("kode_icd", "").strip().upper()[:10]
+    d["satusehat_encounter_id"] = f.get("satusehat_encounter_id", "").strip()[:64] or None
+    d["satusehat_practitioner_id"] = f.get("satusehat_practitioner_id", "").strip()[:64] or None
     d["tekanan_darah"] = f.get("tekanan_darah", "").strip()[:10]
     for kolom, tipe, lo, hi, label in [("nadi", int, 20, 300, "Nadi"),
                                        ("suhu", float, 30, 45, "Suhu"),
@@ -910,7 +924,9 @@ def _form_dari_rme(r):
                 nadi=r.nadi, suhu=r.suhu, respirasi=r.respirasi, spo2=r.spo2,
                 berat_badan=r.berat_badan, tinggi_badan=r.tinggi_badan,
                 pemeriksaan=r.pemeriksaan, kode_icd=r.kode_icd, diagnosa=r.diagnosa,
-                rencana=r.rencana, tindakan=r.tindakan, resep=r.resep)
+                rencana=r.rencana, tindakan=r.tindakan, resep=r.resep,
+                satusehat_encounter_id=r.satusehat_encounter_id,
+                satusehat_practitioner_id=r.satusehat_practitioner_id)
 
 
 def _boleh_ubah_rme(r):
@@ -984,7 +1000,83 @@ def rme_baru(id):
 @login_required
 def rme_detail(id):
     r = db.get_or_404(Rme, id)
-    return render_template("rme_detail.html", r=r, boleh_ubah=_boleh_ubah_rme(r))
+    config = satusehat_config()
+    return render_template("rme_detail.html", r=r, boleh_ubah=_boleh_ubah_rme(r),
+                           satusehat_configured=all((config["client_id"],
+                                                     config["client_secret"],
+                                                     config["organization_id"])))
+
+
+@app.route("/rme/<int:id>/kirim-satusehat", methods=["POST"])
+@login_required
+def rme_kirim_satusehat(id):
+    r = db.get_or_404(Rme, id)
+    if not _boleh_ubah_rme(r):
+        abort(403)
+
+    config = satusehat_config()
+    if not all((config["client_id"], config["client_secret"], config["organization_id"])):
+        flash("Konfigurasi SATUSEHAT belum lengkap. Atur kredensial dan ID organisasi di environment.", "danger")
+        return redirect(url_for("rme_detail", id=r.id))
+
+    saved_ids = {}
+    try:
+        saved_ids = json.loads(r.satusehat_observation_ids or "{}")
+        observations = build_observations(
+            {
+                "waktu": r.waktu.isoformat(timespec="seconds") + "+07:00",
+                "tekanan_darah": r.tekanan_darah,
+                "nadi": r.nadi,
+                "suhu": r.suhu,
+                "respirasi": r.respirasi,
+                "spo2": r.spo2,
+                "berat_badan": r.berat_badan,
+                "tinggi_badan": r.tinggi_badan,
+                "pemeriksaan": r.pemeriksaan,
+            },
+            r.pasien.satusehat_ihs_id,
+            r.satusehat_practitioner_id,
+            r.satusehat_encounter_id,
+            config["organization_id"],
+            r.id,
+        )
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        failures = []
+        for observation in observations:
+            identifier = observation["identifier"][0]["value"]
+            code = observation["code"]["coding"][0]["code"]
+            digest = hashlib.sha256(
+                json.dumps(observation, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            previous = saved_ids.get(code)
+            if isinstance(previous, dict) and previous.get("hash") == digest:
+                continue
+            resource_id = previous.get("id") if isinstance(previous, dict) else previous
+            status, response = send_observation(observation, config["api_url"], token,
+                                                resource_id=resource_id)
+            if status is not None and 200 <= status < 300:
+                saved_ids[code] = {
+                    "id": response.get("id", resource_id or identifier),
+                    "hash": digest,
+                }
+            else:
+                failures.append(f"{code}: HTTP {status or 'jaringan'}")
+        r.satusehat_observation_ids = json.dumps(saved_ids)
+        r.satusehat_dikirim_pada = datetime.now()
+        r.satusehat_status = "gagal" if failures and not saved_ids else "sebagian" if failures else "berhasil"
+        r.satusehat_response = "; ".join(failures) if failures else "Seluruh Observation berhasil diterima."
+        db.session.commit()
+        if failures:
+            flash("Pengiriman belum lengkap: " + ", ".join(failures), "warning")
+        else:
+            flash("Hasil pemeriksaan fisik berhasil dikirim ke SATUSEHAT.", "success")
+    except (ValueError, RuntimeError) as exc:
+        r.satusehat_status = "gagal"
+        r.satusehat_dikirim_pada = datetime.now()
+        r.satusehat_response = str(exc)[:2000]
+        db.session.commit()
+        flash(f"Pengiriman SATUSEHAT gagal: {exc}", "danger")
+    return redirect(url_for("rme_detail", id=r.id))
 
 
 @app.route("/rme/<int:id>/ubah", methods=["GET", "POST"])
@@ -1324,6 +1416,25 @@ os.makedirs(app.instance_path, exist_ok=True)
 
 with app.app_context():
     db.create_all()
+    columns = {
+        "pasien": {"satusehat_ihs_id": "VARCHAR(64)"},
+        "rme": {
+            "satusehat_encounter_id": "VARCHAR(64)",
+            "satusehat_practitioner_id": "VARCHAR(64)",
+            "satusehat_status": "VARCHAR(20)",
+            "satusehat_dikirim_pada": "DATETIME",
+                        "satusehat_dikirim_pada": "TIMESTAMP",
+            "satusehat_response": "TEXT",
+            "satusehat_observation_ids": "TEXT",
+        },
+    }
+    with db.engine.begin() as connection:
+        inspector = inspect(db.engine)
+        for table, definitions in columns.items():
+            existing = {column["name"] for column in inspector.get_columns(table)}
+            for name, sql_type in definitions.items():
+                if name not in existing:
+                    connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
     seed()
 
 if __name__ == "__main__":

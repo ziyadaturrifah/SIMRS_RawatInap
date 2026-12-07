@@ -29,6 +29,8 @@
       <input class="form-control" id="alergi" name="alergi" maxlength="255" placeholder="Contoh: alergi penisilin, atau tidak ada alergi" value="{{ form.get('alergi','') or '' }}"></div>
     <div class="col-12"><label class="form-label" for="riwayat">Riwayat penyakit dahulu (data RME)</label>
       <textarea class="form-control" id="riwayat" name="riwayat_penyakit" rows="2">{{ form.get('riwayat_penyakit','') or '' }}</textarea></div>
+    <div class="col-12"><label class="form-label" for="ihs">IHS Number SATUSEHAT</label>
+      <input class="form-control" id="ihs" name="satusehat_ihs_id" maxlength="64" value="{{ form.get('satusehat_ihs_id','') or '' }}" autocomplete="off"></div>
   </div>
   <div class="form-actions">
     <button class="btn btn-primary">Simpan pasien</button>

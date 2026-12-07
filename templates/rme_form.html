@@ -40,6 +40,15 @@
     <div class="col-4"><label class="form-label" for="bb">Berat badan (kg)</label><input class="form-control" id="bb" name="berat_badan" inputmode="decimal" value="{{ form.get('berat_badan','') or '' }}"></div>
     <div class="col-4"><label class="form-label" for="tb">Tinggi badan (cm)</label><input class="form-control" id="tb" name="tinggi_badan" inputmode="decimal" value="{{ form.get('tinggi_badan','') or '' }}"></div>
   </div>
+  <details class="mb-4">
+    <summary class="form-label">Rujukan SATUSEHAT</summary>
+    <div class="row g-3 mt-1">
+      <div class="col-md-6"><label class="form-label" for="satusehat-encounter">ID Encounter SATUSEHAT</label>
+        <input class="form-control" id="satusehat-encounter" name="satusehat_encounter_id" maxlength="64" value="{{ form.get('satusehat_encounter_id','') or '' }}" autocomplete="off"></div>
+      <div class="col-md-6"><label class="form-label" for="satusehat-practitioner">IHS Number praktisi</label>
+        <input class="form-control" id="satusehat-practitioner" name="satusehat_practitioner_id" maxlength="64" value="{{ form.get('satusehat_practitioner_id','') or '' }}" autocomplete="off"></div>
+    </div>
+  </details>
   <label class="form-label" for="pem">Pemeriksaan fisik dan penunjang</label>
   <textarea class="form-control mb-4" id="pem" name="pemeriksaan" rows="3">{{ form.get('pemeriksaan','') or '' }}</textarea>
 

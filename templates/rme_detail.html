@@ -7,10 +7,17 @@
 <div class="head-actions">
   <button class="btn btn-outline-secondary" onclick="window.print()">Cetak</button>
   {% if boleh_ubah %}<a class="btn btn-primary" href="{{ url_for('rme_ubah', id=r.id) }}">Ubah catatan</a>{% endif %}
+  {% if boleh_ubah %}<form method="post" action="{{ url_for('rme_kirim_satusehat', id=r.id) }}">{{ csrf() }}
+    <button class="btn btn-outline-primary" {% if not satusehat_configured %}disabled title="Konfigurasi SATUSEHAT belum lengkap"{% endif %}>Kirim SATUSEHAT</button></form>{% endif %}
 </div>
 {% endblock %}
 {% block content %}
 {% if r.pasien.alergi %}<div class="alert alert-warning">Alergi: {{ r.pasien.alergi }}</div>{% endif %}
+<section class="panel mb-4">
+  <h2>Status pengiriman SATUSEHAT</h2>
+  <p class="mb-1"><strong>{{ r.satusehat_status or 'belum dikirim' }}</strong>{% if r.satusehat_dikirim_pada %} · {{ r.satusehat_dikirim_pada|tglwaktu }}{% endif %}</p>
+  {% if r.satusehat_response %}<p class="text-muted mb-0">{{ r.satusehat_response }}</p>{% endif %}
+</section>
 <div class="row g-4">
   <div class="col-lg-4">
     <section class="panel">
