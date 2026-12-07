@@ -2,71 +2,280 @@
 {% from "_macros.html" import status with context %}
 {% block title %}Dashboard{% endblock %}
 {% block header %}
-<div><h1>Dashboard</h1><p class="sub">{{ tanggal_teks }} <span class="sub-divider">·</span> Pantau kondisi bangsal hari ini.</p></div>
-<a class="btn btn-primary" href="{{ url_for('rawat_baru') }}">Terima pasien baru</a>
+<div>
+  <h1>Dashboard Bangsal</h1>
+  <p class="sub">{{ tanggal_teks }} <span class="sub-divider">·</span> Ringkasan kapasitas dan pemantauan rawat inap real-time.</p>
+</div>
+<div class="head-actions">
+  <a class="btn btn-outline-secondary" href="{{ url_for('pasien_baru') }}">+ Pasien Baru</a>
+  <a class="btn btn-primary" href="{{ url_for('rawat_baru') }}">+ Terima Pasien (Admisi)</a>
+</div>
 {% endblock %}
 {% block content %}
 <section class="stat-strip" aria-label="Ringkasan bangsal">
   <div class="stat-card stat-patients">
     <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8M17 15a5 5 0 0 1 3.5 4.8"/></svg></span>
-    <span class="stat-num">{{ dirawat }}</span><span class="stat-lbl">Pasien dirawat</span>
+    <span class="stat-num">{{ dirawat }}</span>
+    <span class="stat-lbl">Pasien dirawat aktif</span>
+    <span class="stat-meta">Menempati kamar rawat inap</span>
   </div>
   <div class="stat-card stat-beds">
     <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20V7m0 9h18v4m-18-8h6V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3h6a2 2 0 0 1 2 2v2"/></svg></span>
-    <span class="stat-num">{{ bed_kosong }}<small> / {{ total_bed }}</small></span><span class="stat-lbl">Bed tersedia</span>
+    <span class="stat-num">{{ bed_kosong }}<small> / {{ total_bed }}</small></span>
+    <span class="stat-lbl">Bed tersedia</span>
+    <span class="stat-meta">{{ total_bed - bed_kosong }} bed sedang terpakai</span>
   </div>
   <div class="stat-card stat-occupancy">
     <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5m0 14h16M8 15l3-4 3 2 5-7"/></svg></span>
-    <span class="stat-num">{{ bor }}%</span><span class="stat-lbl">Tingkat hunian (BOR)</span>
+    <div class="stat-inline">
+      <span class="stat-num">{{ bor }}%</span>
+      <span class="bor-tag {% if bor >= 85 %}bor-high{% elif bor >= 60 %}bor-ideal{% else %}bor-low{% endif %}">
+        {% if bor >= 85 %}Padat{% elif bor >= 60 %}Ideal{% else %}Longgar{% endif %}
+      </span>
+    </div>
+    <span class="stat-lbl">Tingkat hunian (BOR)</span>
+    <div class="bor-bar" aria-hidden="true"><span style="width: {{ [bor, 100]|min }}%"></span></div>
   </div>
   <div class="stat-card stat-flow">
     <span class="stat-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m-6-6 6 6 6-6M6 8l6-6 6 6"/></svg></span>
-    <span class="stat-num">{{ masuk_hari_ini }} <small>/ {{ pulang_hari_ini }}</small></span><span class="stat-lbl">Masuk / pulang hari ini</span>
+    <span class="stat-num">{{ masuk_hari_ini }} <small>/ {{ pulang_hari_ini }}</small></span>
+    <span class="stat-lbl">Masuk / pulang hari ini</span>
+    <span class="stat-meta">Mobilitas pasien harian</span>
   </div>
 </section>
 
-<div class="row g-4">
+{% if kamar %}
+<section class="class-strip" aria-label="Ketersediaan per kelas kamar">
+  <span class="class-strip-title">Kapasitas Kelas:</span>
+  <div class="class-chips">
+    <button type="button" class="class-chip active" data-class="all">
+      <span class="class-chip-name">Semua Kelas</span>
+      <strong class="class-chip-val">{{ bed_kosong }}/{{ total_bed }}</strong>
+      <small>kosong</small>
+    </button>
+    {% for cls in ['VIP', 'Kelas 1', 'Kelas 2', 'Kelas 3'] %}
+      {% set ns = namespace(tot=0, occ=0) %}
+      {% for k in kamar if k.kelas == cls %}
+        {% set ns.tot = ns.tot + (k.beds|length) %}
+        {% set ns.occ = ns.occ + (k.beds|selectattr('aktif')|list|length) %}
+      {% endfor %}
+      {% if ns.tot > 0 %}
+      <button type="button" class="class-chip" data-class="{{ cls }}">
+        <span class="class-chip-name">{{ cls }}</span>
+        <strong class="class-chip-val">{{ ns.tot - ns.occ }}/{{ ns.tot }}</strong>
+        <small>kosong</small>
+      </button>
+      {% endif %}
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<div class="row g-3 dash-grid">
   <div class="col-xl-8">
-    <section class="panel">
+    <section class="panel dash-panel">
       <div class="panel-head">
-        <div><h2>Peta bed</h2><p class="panel-caption">Ketersediaan tempat tidur per kamar</p></div>
-        <div class="legend"><span><i class="sw sw-kosong"></i>Kosong</span><span><i class="sw sw-terisi"></i>Terisi</span></div>
-      </div>
-      {% for k in kamar %}
-      <div class="room">
-        <div class="room-head"><strong>{{ k.nama }}</strong><span>{{ k.kelas }}, {{ k.tarif|rupiah }} per hari</span></div>
-        <div class="beds">
-          {% for b in k.beds %}
-            {% if b.aktif %}
-            <a class="bed bed-terisi" href="{{ url_for('rawat_detail', id=b.aktif.rawat_id) }}" title="{{ b.aktif.rawat.pasien.nama }}">
-              <span class="bed-no">Bed {{ b.nomor }}</span><span class="bed-nm">{{ b.aktif.rawat.pasien.nama }}</span>
-            </a>
-            {% else %}
-            <a class="bed bed-kosong" href="{{ url_for('rawat_baru', bed_id=b.id) }}" title="Terima pasien di bed ini">
-              <span class="bed-no">Bed {{ b.nomor }}</span><span class="bed-nm">Kosong</span>
-            </a>
-            {% endif %}
-          {% endfor %}
+        <div>
+          <h2>Peta Bed Bangsal</h2>
+          <p class="panel-caption">Klik bed tersedia untuk admisi cepat, atau bed terisi untuk membuka detail perawatan.</p>
+        </div>
+        <div class="legend">
+          <span><i class="sw sw-kosong"></i>Tersedia ({{ bed_kosong }})</span>
+          <span><i class="sw sw-terisi"></i>Terisi ({{ total_bed - bed_kosong }})</span>
         </div>
       </div>
-      {% else %}
-      <p class="empty">Belum ada kamar. Admin bisa menambahkannya di menu Kamar dan bed.</p>
-      {% endfor %}
+
+      {% if kamar %}
+      <div class="bed-toolbar" role="region" aria-label="Filter peta bed">
+        <div class="bed-tabs" role="group" aria-label="Filter status bed">
+          <button type="button" class="bed-tab active" data-filter="all">Semua</button>
+          <button type="button" class="bed-tab" data-filter="kosong">Tersedia</button>
+          <button type="button" class="bed-tab" data-filter="terisi">Terisi</button>
+        </div>
+        <select class="form-select form-select-sm bed-class-filter" id="bedClassFilter" aria-label="Filter kelas kamar">
+          <option value="all">Semua kelas</option>
+          <option value="VIP">VIP</option>
+          <option value="Kelas 1">Kelas 1</option>
+          <option value="Kelas 2">Kelas 2</option>
+          <option value="Kelas 3">Kelas 3</option>
+        </select>
+        <input type="search" class="form-control form-control-sm bed-search" id="bedSearch" placeholder="Cari kamar, no. bed, no. RM, atau pasien..." aria-label="Cari di peta bed">
+      </div>
+      {% endif %}
+
+      <div id="bedMapContainer" class="room-grid">
+        {% for k in kamar %}
+        {% set k_total = k.beds|length %}
+        {% set k_terisi = k.beds|selectattr('aktif')|list|length %}
+        <div class="room-card" data-room-name="{{ k.nama|lower }}" data-room-class="{{ k.kelas }}">
+          <div class="room-head">
+            <div class="room-title-wrap">
+              <strong>{{ k.nama }}</strong>
+              <span class="room-badge">{{ k.kelas }}</span>
+            </div>
+            <div class="room-occ">
+              <span class="room-occ-text">{{ k_terisi }}/{{ k_total }}</span>
+              <span class="room-occ-bar" aria-hidden="true"><i style="width: {{ (k_terisi * 100 / k_total)|round|int if k_total else 0 }}%"></i></span>
+            </div>
+          </div>
+          <div class="room-rate-line">{{ k.tarif|rupiah }} / hari · {{ k_total - k_terisi }} bed kosong</div>
+          <div class="beds">
+            {% for b in k.beds %}
+              {% if b.aktif %}
+              <a class="bed bed-terisi"
+                 data-status="terisi"
+                 data-search="{{ k.nama|lower }} {{ b.nomor|lower }} {{ b.aktif.rawat.pasien.nama|lower }} {{ b.aktif.rawat.pasien.no_rm|lower }}"
+                 href="{{ url_for('rawat_detail', id=b.aktif.rawat_id) }}"
+                 title="{{ b.aktif.rawat.pasien.nama }} — {{ b.aktif.rawat.diagnosa_awal }}">
+                <div class="bed-top">
+                  <span class="bed-no">Bed {{ b.nomor }}</span>
+                  <span class="bed-dot"></span>
+                </div>
+                <span class="bed-nm">{{ b.aktif.rawat.pasien.nama }}</span>
+                <span class="bed-sub">Hari {{ b.aktif.rawat.lama_rawat }} · {{ b.aktif.rawat.pasien.no_rm }}</span>
+              </a>
+              {% else %}
+              <a class="bed bed-kosong"
+                 data-status="kosong"
+                 data-search="{{ k.nama|lower }} {{ b.nomor|lower }} kosong tersedia"
+                 href="{{ url_for('rawat_baru', bed_id=b.id) }}"
+                 title="Klik untuk menerima pasien di Bed {{ b.nomor }}">
+                <div class="bed-top">
+                  <span class="bed-no">Bed {{ b.nomor }}</span>
+                  <span class="bed-dot"></span>
+                </div>
+                <span class="bed-nm">Tersedia</span>
+                <span class="bed-sub">Admisi cepat →</span>
+              </a>
+              {% endif %}
+            {% endfor %}
+          </div>
+        </div>
+        {% else %}
+        <p class="empty">Belum ada kamar. Admin bisa menambahkannya di menu Kamar dan bed.</p>
+        {% endfor %}
+      </div>
+      <p class="empty d-none" id="bedEmptyState">Tidak ada bed atau kamar yang cocok dengan filter.</p>
     </section>
   </div>
+
   <div class="col-xl-4">
-    <section class="panel">
-      <div class="panel-head"><div><h2>Pasien dirawat</h2><p class="panel-caption">Pasien yang terakhir masuk</p></div><a class="panel-link" href="{{ url_for('rawat_list', status='dirawat') }}">Lihat semua <span aria-hidden="true">→</span></a></div>
-      {% for r in terbaru %}
-      <a class="recent" href="{{ url_for('rawat_detail', id=r.id) }}">
-        <strong>{{ r.pasien.nama }}</strong>
-        <span>{{ r.bed_sekarang.label }}</span>
-        <small>Hari ke-{{ r.lama_rawat }}, {{ r.diagnosa_awal }}</small>
-      </a>
-      {% else %}
-      <p class="empty">Belum ada pasien yang sedang dirawat.</p>
-      {% endfor %}
+    <section class="panel dash-panel side-info-panel">
+      <div class="panel-head">
+        <div>
+          <h2>Pasien Dirawat</h2>
+          <p class="panel-caption">Admisi aktif terbaru</p>
+        </div>
+        <a class="panel-link" href="{{ url_for('rawat_list', status='dirawat') }}">Semua <span aria-hidden="true">→</span></a>
+      </div>
+
+      <div class="recent-scroll">
+        {% for r in terbaru %}
+        <a class="recent" href="{{ url_for('rawat_detail', id=r.id) }}">
+          <div class="recent-top">
+            <strong>{{ r.pasien.nama }}</strong>
+            <span class="recent-day">Hari {{ r.lama_rawat }}</span>
+          </div>
+          <span class="recent-bed">{{ r.bed_sekarang.label }}</span>
+          <small>{{ r.diagnosa_awal }} · {{ r.dokter.nama }}</small>
+        </a>
+        {% else %}
+        <p class="empty">Belum ada pasien yang sedang dirawat.</p>
+        {% endfor %}
+      </div>
+
+      <div class="quick-nav">
+        <span class="quick-nav-title">Akses Cepat Layanan</span>
+        <div class="quick-grid">
+          <a class="quick-tile" href="{{ url_for('rawat_baru') }}">
+            <strong>Admisi Rawat</strong>
+            <small>Terima pasien masuk</small>
+          </a>
+          <a class="quick-tile" href="{{ url_for('pasien_list') }}">
+            <strong>Data Pasien</strong>
+            <small>Cari &amp; registrasi RM</small>
+          </a>
+          <a class="quick-tile" href="{{ url_for('rme_list') }}">
+            <strong>Rekam Medis</strong>
+            <small>Riwayat SOAP &amp; alergi</small>
+          </a>
+          <a class="quick-tile" href="{{ url_for('kamar_list') }}">
+            <strong>Kamar &amp; Bed</strong>
+            <small>Kelola ruang &amp; tarif</small>
+          </a>
+        </div>
+      </div>
     </section>
   </div>
 </div>
+
+<script>
+(function(){
+  const tabs = document.querySelectorAll('.bed-tab');
+  const classChips = document.querySelectorAll('.class-chip');
+  const classSelect = document.getElementById('bedClassFilter');
+  const searchInput = document.getElementById('bedSearch');
+  const rooms = document.querySelectorAll('#bedMapContainer .room-card');
+  const emptyState = document.getElementById('bedEmptyState');
+  if(!rooms.length) return;
+
+  let activeStatus = 'all';
+
+  function syncChips(val){
+    classChips.forEach(c => c.classList.toggle('active', (c.dataset.class || 'all') === val));
+  }
+
+  function applyFilter(){
+    const cls = classSelect ? classSelect.value : 'all';
+    const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+    let visibleRooms = 0;
+
+    rooms.forEach(room => {
+      const roomCls = room.dataset.roomClass || '';
+      const clsMatch = (cls === 'all' || roomCls === cls);
+      let visibleBeds = 0;
+
+      room.querySelectorAll('.bed').forEach(bed => {
+        const st = bed.dataset.status || '';
+        const txt = bed.dataset.search || '';
+        const show = clsMatch
+          && (activeStatus === 'all' || st === activeStatus)
+          && (!q || txt.includes(q));
+        bed.style.display = show ? '' : 'none';
+        if(show) visibleBeds++;
+      });
+
+      room.style.display = visibleBeds > 0 ? '' : 'none';
+      if(visibleBeds > 0) visibleRooms++;
+    });
+
+    if(emptyState){
+      emptyState.classList.toggle('d-none', visibleRooms > 0);
+    }
+    syncChips(cls);
+  }
+
+  tabs.forEach(tab => {
+    tab.addEventListener('click', () => {
+      tabs.forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      activeStatus = tab.dataset.filter || 'all';
+      applyFilter();
+    });
+  });
+
+  classChips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      const targetCls = chip.dataset.class || 'all';
+      if(classSelect){
+        classSelect.value = (classSelect.value === targetCls && targetCls !== 'all') ? 'all' : targetCls;
+      }
+      applyFilter();
+    });
+  });
+
+  if(classSelect) classSelect.addEventListener('change', applyFilter);
+  if(searchInput) searchInput.addEventListener('input', applyFilter);
+})();
+</script>
 {% endblock %}
