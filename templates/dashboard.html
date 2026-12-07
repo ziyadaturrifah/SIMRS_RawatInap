@@ -118,7 +118,7 @@
               <span class="room-occ-bar" aria-hidden="true"><i style="width: {{ (k_terisi * 100 / k_total)|round|int if k_total else 0 }}%"></i></span>
             </div>
           </div>
-          <div class="room-rate-line">{{ k.tarif|rupiah }} / hari · {{ k_total - k_terisi }} bed kosong</div>
+          <div class="room-rate-line"><span>{{ k.tarif|rupiah }} / hari</span><span class="room-free-tag">{{ k_total - k_terisi }} bed kosong</span></div>
           <div class="beds">
             {% for b in k.beds %}
               {% if b.aktif %}
@@ -129,10 +129,10 @@
                  title="{{ b.aktif.rawat.pasien.nama }} — {{ b.aktif.rawat.diagnosa_awal }}">
                 <div class="bed-top">
                   <span class="bed-no">Bed {{ b.nomor }}</span>
-                  <span class="bed-dot"></span>
+                  <span class="bed-tag">Hari {{ b.aktif.rawat.lama_rawat }}</span>
                 </div>
                 <span class="bed-nm">{{ b.aktif.rawat.pasien.nama }}</span>
-                <span class="bed-sub">Hari {{ b.aktif.rawat.lama_rawat }} · {{ b.aktif.rawat.pasien.no_rm }}</span>
+                <span class="bed-sub">{{ b.aktif.rawat.pasien.no_rm }}</span>
               </a>
               {% else %}
               <a class="bed bed-kosong"
@@ -142,10 +142,10 @@
                  title="Klik untuk menerima pasien di Bed {{ b.nomor }}">
                 <div class="bed-top">
                   <span class="bed-no">Bed {{ b.nomor }}</span>
-                  <span class="bed-dot"></span>
+                  <span class="bed-tag">Kosong</span>
                 </div>
-                <span class="bed-nm">Tersedia</span>
-                <span class="bed-sub">Admisi cepat →</span>
+                <span class="bed-nm">Siap Pakai</span>
+                <span class="bed-sub">Klik untuk admisi →</span>
               </a>
               {% endif %}
             {% endfor %}
@@ -177,7 +177,7 @@
             <span class="recent-day">Hari {{ r.lama_rawat }}</span>
           </div>
           <span class="recent-bed">{{ r.bed_sekarang.label }}</span>
-          <small>{{ r.diagnosa_awal }} · {{ r.dokter.nama }}</small>
+          <small>{{ r.diagnosa_awal }} — {{ r.dokter.nama }}</small>
         </a>
         {% else %}
         <p class="empty">Belum ada pasien yang sedang dirawat.</p>
