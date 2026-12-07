@@ -1,67 +1,40 @@
 # SIMRS - Modul Rawat Inap
 
-Aplikasi web SIMRS dengan satu modul: **Rawat Inap**. Dibuat dengan Python Flask, SQLAlchemy,
-SQLite, dan Bootstrap.
+Aplikasi web SIMRS dengan satu modul: **Rawat Inap**, lengkap dengan **Rekam Medis Elektronik (RME)** per pasien.
+Dibuat dengan Python Flask, SQLAlchemy, MySQL (XAMPP), dan Bootstrap.
 
-## Cara menjalankan
+## Cara menjalankan di laptop (XAMPP)
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-# source .venv/bin/activate     # macOS / Linux
-pip install -r requirements.txt
-python app.py
+1. Buka **XAMPP Control Panel**, klik **Start** pada **MySQL** (Apache tidak wajib).
+2. Di terminal, dari folder yang berisi `app.py`:
+   ```
+   python -m pip install -r requirements.txt
+   python app.py
+   ```
+   Kalau `python` tidak dikenali di Windows, ganti dengan `py` (`py -m pip install -r requirements.txt`, lalu `py app.py`).
+3. Buka http://127.0.0.1:5000. Untuk mode debug Flask, isi `$env:FLASK_DEBUG = "1"` sebelum menjalankan.
+
+Saat pertama dijalankan, aplikasi **otomatis membuat database `simrs_rawat_inap`, semua tabel, dan data pasien dummy**.
+Bukti database ada: buka http://localhost/phpmyadmin, lihat database `simrs_rawat_inap` di kolom kiri.
+
+Bawaan XAMPP adalah user `root` tanpa password. Bila MySQL kamu memakai password atau port lain, atur dulu
+variabel lingkungan sebelum `python app.py` (PowerShell):
+
+```
+$env:DB_PASSWORD = "passwordmu"
+$env:DB_PORT = "3307"
 ```
 
-Buka http://127.0.0.1:5000. Database SQLite dan data contoh dibuat otomatis saat pertama dijalankan
-(file `instance/simrs.db`). Hapus file itu bila ingin mengulang dari data contoh.
+Variabel lain: `DB_HOST`, `DB_USER`, `DB_NAME`, atau `DATABASE_URL` (alamat lengkap, misalnya untuk hosting).
+Jika MySQL belum menyala, aplikasi memberi peringatan dan sementara memakai SQLite agar tetap bisa dicoba.
+Tulisan `[SIMRS] Database aktif: MySQL` di terminal memastikan kamu memakai MySQL.
 
-## Deploy demo online gratis (PythonAnywhere)
+### Alternatif: impor lewat phpMyAdmin
+File `database/simrs_rawat_inap.sql` berisi struktur tabel dan data dummy yang sama.
+phpMyAdmin > tab **Import** > pilih file > **Import**. Perhatian: file ini menghapus lalu membuat ulang
+tabelnya, jadi data yang sudah kamu input akan kembali ke data contoh.
 
-PythonAnywhere Beginner menyediakan satu web app gratis. Semua pengguna yang membuka URL web app yang sama akan menggunakan database SQLite online yang sama.
-
-1. Buat akun gratis di [PythonAnywhere](https://www.pythonanywhere.com/registration/register/beginner/) dan konfirmasi email.
-2. Buka **Consoles > Bash**, lalu clone repo dan pasang dependensi:
-
-   ```bash
-   git clone https://github.com/ziyadaturrifah/SIMRS_RawatInap.git
-   cd SIMRS_RawatInap
-   mkvirtualenv --python=/usr/bin/python3.13 simrs-venv
-   pip install -r requirements.txt
-   ```
-
-3. Buka **Web > Add a new web app**, pilih **Manual configuration** dan Python 3.13. Pada bagian **Virtualenv**, isi `/home/<username>/.virtualenvs/simrs-venv`.
-4. Pada bagian **Code**, isi **Source code** dan **Working directory** dengan `/home/<username>/SIMRS_RawatInap`.
-5. Buka tautan WSGI configuration file di halaman Web. Ganti isinya dengan kode di bawah dan ganti `<username>` dengan username PythonAnywhere:
-
-   ```python
-   import os
-   import sys
-
-   path = "/home/<username>/SIMRS_RawatInap"
-   if path not in sys.path:
-       sys.path.insert(0, path)
-
-   os.environ["SECRET_KEY"] = "ganti-dengan-rahasia-panjang-acak"
-   os.environ["SIMRS_ADMIN_PASSWORD"] = "ganti-password-admin"
-   os.environ["SIMRS_DOCTOR_PASSWORD"] = "ganti-password-dokter"
-   os.environ["SIMRS_NURSE_PASSWORD"] = "ganti-password-perawat"
-
-   from app import app as application
-   ```
-
-   Buat nilai rahasia/password sendiri dan jangan unggah atau bagikan isi file WSGI tersebut. Atur sebelum pertama kali membuka aplikasi agar akun demo dibuat dengan password baru.
-6. Klik **Reload** pada halaman Web, lalu buka URL yang diberikan PythonAnywhere. Bagikan URL dan kredensial demo kepada teman kelompok melalui jalur pribadi.
-
-Database online dibuat otomatis pada folder proyek dan dipakai bersama oleh aplikasi. SQLite lokal di komputermu tidak ikut dipindahkan. Untuk memperbarui kode, jalankan `git pull` di Bash console lalu klik **Reload**.
-
-**Demo saja:** jangan gunakan data pasien nyata atau informasi kesehatan sensitif. Beginner account memiliki batasan penggunaan; periksa [paket PythonAnywhere](https://www.pythonanywhere.com/pricing/).
-
-## Alternatif deploy demo (Render)
-
-Repo ini juga berisi `render.yaml` untuk membuat web service dan PostgreSQL di Render. Jika akun Render meminta verifikasi kartu, gunakan PythonAnywhere di atas atau ikuti persyaratan akun Render sendiri sebelum melanjutkan. Free web service dapat tidur saat tidak dipakai dan database gratis Render memiliki masa berlaku; cek ketentuan terbaru Render.
-
-Akun contoh:
+## Akun contoh
 
 | Peran   | Username | Password   |
 |---------|----------|------------|
@@ -69,59 +42,85 @@ Akun contoh:
 | Dokter  | dokter   | dokter123  |
 | Perawat | perawat  | perawat123 |
 
-Kredensial di atas hanya untuk lokal. Saat deploy, atur password kuat melalui WSGI Environment Variables atau Render Environment sebelum database diinisialisasi.
+Kredensial di atas hanya untuk lokal. Saat deploy, isi `SIMRS_ADMIN_PASSWORD`, `SIMRS_DOCTOR_PASSWORD`, dan
+`SIMRS_NURSE_PASSWORD` sebelum aplikasi pertama kali jalan, supaya akun dibuat dengan password baru.
 
-Admin boleh mengelola kamar, bed, dan dokter. Dokter dan perawat mengelola pasien, admisi, catatan,
+Admin boleh mengelola kamar, bed, dan dokter. Dokter dan perawat mengelola pasien, admisi, catatan, RME,
 pindah kamar, dan pemulangan.
 
 ## Fitur dan kriteria penilaian
 
 | Kriteria | Yang tersedia |
 |---|---|
-| Front-end | Dashboard dengan peta bed, tampilan responsif (desktop dan HP), validasi form, pesan kesalahan yang jelas |
-| Menu pencarian | Pasien (nama, no. RM, telepon, alamat, penjamin), rawat inap (nama, no. RM, no. rawat, diagnosa, nama kamar, status, dokter), kamar (nama, kelas), dokter (nama, spesialis) |
-| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, hitung biaya otomatis, bed otomatis kosong lagi |
-| Integrasi database | 7 tabel berelasi lewat SQLAlchemy |
-| Kompleksitas dan kelengkapan | Login dengan peran, perlindungan CSRF, paginasi, riwayat pindah kamar dengan tarif per kamar, BOR di dashboard |
+| Front-end | Dashboard peta bed, tampilan responsif (desktop dan HP), validasi form, pesan kesalahan jelas |
+| Menu pencarian | Pasien, rawat inap, kamar, dokter, dan **rekam medis** (nama, no. RM, diagnosa, kode ICD-10, keluhan, obat) |
+| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, biaya otomatis, RME per pasien |
+| Integrasi database | 9 tabel MySQL berelasi lewat SQLAlchemy |
+| Kompleksitas dan kelengkapan | Login berperan, CSRF, paginasi, riwayat pindah kamar, BOR, RME format SOAP dengan ICD-10 |
+
+### Rekam medis elektronik (RME)
+- Menu **Rekam medis**: semua catatan, bisa dicari dan difilter (jenis pelayanan, dokter).
+- Per pasien (menu Pasien > RME, atau tombol Rekam medis di detail pasien/rawat inap): alergi, riwayat penyakit, dan linimasa catatan.
+- Satu catatan memakai format **SOAP**: keluhan (S), tanda vital dan pemeriksaan (O), diagnosa dengan kode ICD-10 (A), rencana, tindakan, dan resep (P). BMI dihitung otomatis.
+- Catatan bisa dikaitkan dengan rawat inap, dicetak, dan diubah oleh penulisnya atau admin. Hanya admin yang bisa menghapus.
 
 ## Alur rawat inap
-
-1. Daftarkan pasien (menu Pasien).
-2. Terima pasien: pilih pasien, dokter penanggung jawab, bed kosong, diagnosa awal.
-3. Selama dirawat: isi catatan harian (tanda vital, keluhan, instruksi) dan pindahkan kamar bila perlu.
-4. Pulangkan pasien: bed kembali kosong, lama rawat dan total biaya kamar tersimpan.
-
-Biaya kamar = jumlah hari di tiap kamar x tarif kamar itu (minimal 1 hari per kamar).
+1. Daftarkan pasien. 2. Terima pasien (pilih dokter dan bed). 3. Catat perkembangan harian dan RME, pindah kamar bila perlu.
+4. Pulangkan pasien: bed kosong lagi, total biaya kamar tersimpan.
 
 ## Struktur database
+`user`, `pasien` (+alergi, riwayat penyakit), `dokter`, `kamar` (1) - (N) `bed`, `rawat_inap`, `riwayat_bed`, `catatan`, `rme`.
 
-`user`, `pasien`, `dokter`, `kamar` (1) - (N) `bed`, `rawat_inap`, `riwayat_bed` (menghubungkan rawat inap dan bed),
-`catatan` (catatan harian per rawat inap).
+## Deploy demo online gratis (PythonAnywhere)
+1. Tab **Databases**: buat password MySQL, lalu buat database (namanya otomatis berawalan `<username>$`, misalnya `<username>$simrs`).
+2. Tab **Consoles** > Bash:
+   ```
+   git clone https://github.com/ziyadaturrifah/SIMRS_RawatInap.git
+   cd SIMRS_RawatInap
+   mkvirtualenv --python=/usr/bin/python3.13 simrs-venv
+   pip install -r requirements.txt
+   ```
+3. Tab **Web** > Add a new web app > Manual configuration > Python 3.13. Isi **Virtualenv** dengan
+   `/home/<username>/.virtualenvs/simrs-venv`, serta **Source code** dan **Working directory** dengan `/home/<username>/SIMRS_RawatInap`.
+4. Buka file WSGI di tab Web, hapus isinya, lalu isi:
+   ```python
+   import os, sys
+   path = "/home/<username>/SIMRS_RawatInap"
+   if path not in sys.path:
+       sys.path.insert(0, path)
+   os.environ["DATABASE_URL"] = "mysql+pymysql://<username>:<PASSWORD_MYSQL>@<username>.mysql.pythonanywhere-services.com/<username>$simrs"
+   os.environ["SECRET_KEY"] = "<teks-acak-panjang>"
+   os.environ["SIMRS_ADMIN_PASSWORD"] = "<password-admin-baru>"
+   os.environ["SIMRS_DOCTOR_PASSWORD"] = "<password-dokter-baru>"
+   os.environ["SIMRS_NURSE_PASSWORD"] = "<password-perawat-baru>"
+   from app import app as application
+   ```
+   Jangan unggah atau bagikan isi file WSGI ini. Alamat host MySQL ada di tab Databases ("Database host address").
+5. Klik **Reload**. Tabel dan data contoh dibuat otomatis saat pertama diakses.
+6. Setelah ada perubahan di GitHub: Bash console > `git pull`, lalu Reload di tab Web.
 
-## Pakai MySQL (opsional)
+**Demo saja:** jangan gunakan data pasien nyata atau informasi kesehatan sensitif.
 
-1. `pip install PyMySQL` lalu buat database kosong `simrs_rawat_inap`.
-2. Atur variabel lingkungan sebelum menjalankan:
-   `DATABASE_URL=mysql+pymysql://user:password@localhost/simrs_rawat_inap`
+## Alternatif deploy demo (Render)
+Repo ini juga berisi `render.yaml` untuk membuat web service (`gunicorn app:app`) dan database PostgreSQL di Render.
+Alamat `postgres://` dari Render otomatis diubah ke driver `psycopg`, dan password akun dibuat acak lewat
+`SIMRS_*_PASSWORD`. Free web service bisa tidur saat tidak dipakai dan database gratis Render punya masa berlaku;
+cek ketentuan terbaru Render.
 
-## Upload ke GitHub (satu repository per kelompok)
-
-```bash
-git init
-git add .
-git commit -m "Modul rawat inap awal"
-git branch -M main
-git remote add origin https://github.com/<akun>/<repo>.git
-git push -u origin main
+## GitHub kelompok
+Repository: https://github.com/ziyadaturrifah/SIMRS_RawatInap
 ```
-
-Anggota lain: `git clone`, buat branch sendiri, lalu `git pull` sebelum `git push`.
+git clone https://github.com/ziyadaturrifah/SIMRS_RawatInap.git
+```
+Anggota lain: clone, jalankan XAMPP MySQL, lalu langkah "Cara menjalankan". Setiap laptop punya database sendiri.
+Selalu `git pull` sebelum `git push`.
 
 ## Struktur folder
-
 ```
-app.py            model database, route, dan data contoh
-templates/        halaman HTML (Jinja2)
-static/style.css  tampilan
-requirements.txt  daftar library
+app.py                       model, route, data contoh, konfigurasi database
+templates/                   halaman HTML (Jinja2)
+static/style.css             tampilan
+database/simrs_rawat_inap.sql  struktur dan data dummy untuk phpMyAdmin
+requirements.txt             daftar library
+render.yaml                  konfigurasi deploy Render
 ```

@@ -25,6 +25,10 @@
       <select class="form-select" id="pj" name="penjamin">{% for p in PENJAMIN %}<option {{ 'selected' if form.get('penjamin') == p }}>{{ p }}</option>{% endfor %}</select></div>
     <div class="col-12"><label class="form-label" for="alamat">Alamat</label>
       <textarea class="form-control" id="alamat" name="alamat" rows="2">{{ form.get('alamat','') or '' }}</textarea></div>
+    <div class="col-12"><label class="form-label" for="alergi">Alergi (data RME)</label>
+      <input class="form-control" id="alergi" name="alergi" maxlength="255" placeholder="Contoh: alergi penisilin, atau tidak ada alergi" value="{{ form.get('alergi','') or '' }}"></div>
+    <div class="col-12"><label class="form-label" for="riwayat">Riwayat penyakit dahulu (data RME)</label>
+      <textarea class="form-control" id="riwayat" name="riwayat_penyakit" rows="2">{{ form.get('riwayat_penyakit','') or '' }}</textarea></div>
   </div>
   <div class="form-actions">
     <button class="btn btn-primary">Simpan pasien</button>

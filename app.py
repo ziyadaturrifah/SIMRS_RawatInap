@@ -1,13 +1,22 @@
 """SIMRS - Modul Rawat Inap (Flask + SQLAlchemy).
 
 Jalankan:  python app.py   ->  http://127.0.0.1:5000
-Database SQLite dibuat otomatis di folder instance/ beserta data contoh.
+
+Database: MySQL XAMPP (default). Database `simrs_rawat_inap`, semua tabel, dan data
+contoh dibuat otomatis saat pertama dijalankan. Bila MySQL tidak menyala, aplikasi
+memakai SQLite supaya tetap bisa dicoba. Pengaturan lewat variabel lingkungan:
+DATABASE_URL, DB_BACKEND, DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME.
+
+Di hosting (Render), DATABASE_URL berisi alamat PostgreSQL dan aplikasi dijalankan
+dengan `gunicorn app:app`. Password akun contoh diambil dari SIMRS_ADMIN_PASSWORD,
+SIMRS_DOCTOR_PASSWORD, dan SIMRS_NURSE_PASSWORD bila diisi.
 """
 import os
+import re
 import secrets
+from urllib.parse import quote_plus, urlsplit, urlunsplit
 from datetime import date, datetime, time, timedelta
 from functools import wraps
-from urllib.parse import urlsplit, urlunsplit
 
 from flask import (Flask, abort, flash, g, redirect, render_template, request,
                    session, url_for)
@@ -15,30 +24,70 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import case, func, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 
+def tentukan_database():
+    """Kembalikan (uri, nama_backend). Urutan: DATABASE_URL, SQLite (bila diminta), MySQL XAMPP."""
+    url = os.environ.get("DATABASE_URL")
+    if url:
+        if url.startswith(("postgres://", "postgresql://")):
+            # Render memberi alamat postgres://, SQLAlchemy butuh driver psycopg 3.
+            bagian = urlsplit(url)
+            url = urlunsplit(("postgresql+psycopg", bagian.netloc, bagian.path,
+                              bagian.query, bagian.fragment))
+            return url, "PostgreSQL"
+        return url, "DATABASE_URL"
+    if os.environ.get("DB_BACKEND", "mysql").lower() == "sqlite":
+        return "sqlite:///simrs.db", "SQLite"
+    host = os.environ.get("DB_HOST", "127.0.0.1")
+    port = int(os.environ.get("DB_PORT", "3306"))
+    user = os.environ.get("DB_USER", "root")
+    password = os.environ.get("DB_PASSWORD", "")  # XAMPP bawaan: root tanpa password
+    nama = os.environ.get("DB_NAME", "simrs_rawat_inap")
+    try:
+        if not re.fullmatch(r"\w+", nama):
+            raise ValueError("DB_NAME hanya boleh huruf, angka, dan underscore")
+        import pymysql
+        koneksi = pymysql.connect(host=host, port=port, user=user, password=password,
+                                  connect_timeout=3)
+        with koneksi.cursor() as cur:
+            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{nama}` "
+                        "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        koneksi.close()
+        return (f"mysql+pymysql://{quote_plus(user)}:{quote_plus(password)}"
+                f"@{host}:{port}/{nama}?charset=utf8mb4"), "MySQL"
+    except Exception as e:  # MySQL mati / salah password / PyMySQL belum terpasang
+        print(f"[SIMRS] MySQL tidak bisa dipakai ({e.__class__.__name__}: {e}).\n"
+              "[SIMRS] Pastikan MySQL di XAMPP sudah Start. Sementara memakai SQLite.")
+        return "sqlite:///simrs.db", "SQLite"
+
+
+DB_URI, DB_BACKEND = tentukan_database()
 app = Flask(__name__)
-database_url = os.environ.get("DATABASE_URL", "sqlite:///simrs.db")
-if database_url.startswith(("postgres://", "postgresql://")):
-    parsed_database_url = urlsplit(database_url)
-    database_url = urlunsplit((
-        "postgresql+psycopg",
-        parsed_database_url.netloc,
-        parsed_database_url.path,
-        parsed_database_url.query,
-        parsed_database_url.fragment,
-    ))
 app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "ganti-ini-sebelum-dikumpulkan"),
-    # Untuk MySQL: "mysql+pymysql://user:password@localhost/simrs_rawat_inap"
-    SQLALCHEMY_DATABASE_URI=database_url,
+    SQLALCHEMY_DATABASE_URI=DB_URI,
+    SQLALCHEMY_ENGINE_OPTIONS={"pool_pre_ping": True, "pool_recycle": 280},
     SQLALCHEMY_TRACK_MODIFICATIONS=False,
 )
 db = SQLAlchemy(app)
+print(f"[SIMRS] Database aktif: {DB_BACKEND}")
 
 KELAS = ["VIP", "Kelas 1", "Kelas 2", "Kelas 3"]
 PENJAMIN = ["Umum", "BPJS", "Asuransi"]
 GOL_DARAH = ["-", "A", "B", "AB", "O"]
 CARA_PULANG = ["Sembuh", "Membaik", "Dirujuk",
                "Pulang atas permintaan sendiri", "Meninggal"]
+JENIS_RME = ["Rawat inap", "Rawat jalan", "IGD"]
+ICD10 = [
+    ("A01.0", "Demam tifoid"), ("A09", "Gastroenteritis dan kolitis"),
+    ("A91", "Demam berdarah dengue"), ("E11.9", "Diabetes melitus tipe 2"),
+    ("I10", "Hipertensi esensial"), ("I21.9", "Infark miokard akut"),
+    ("I50.0", "Gagal jantung kongestif"), ("J06.9", "Infeksi saluran napas atas akut"),
+    ("J18.9", "Pneumonia"), ("K29.7", "Gastritis"), ("K30", "Dispepsia"),
+    ("K35.8", "Apendisitis akut"), ("L30.9", "Dermatitis"), ("N39.0", "Infeksi saluran kemih"),
+    ("O82", "Persalinan dengan seksio sesarea"), ("R50.9", "Demam tidak spesifik"),
+    ("R51", "Sakit kepala"), ("S82.2", "Fraktur tulang tibia"), ("D64.9", "Anemia"),
+    ("J45.9", "Asma"), ("K21.9", "Penyakit refluks gastroesofagus"),
+]
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
          "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 NAMA_HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
@@ -65,6 +114,9 @@ class Pasien(db.Model):
     telepon = db.Column(db.String(30))
     gol_darah = db.Column(db.String(2), default="-")
     penjamin = db.Column(db.String(20), default="Umum")
+    alergi = db.Column(db.String(255))            # data RME: alergi obat/makanan
+    riwayat_penyakit = db.Column(db.Text)         # data RME: riwayat penyakit dahulu
+    rme = db.relationship("Rme", back_populates="pasien", order_by="Rme.waktu.desc()")
     rawat = db.relationship("RawatInap", back_populates="pasien",
                             order_by="RawatInap.tgl_masuk.desc()")
 
@@ -135,6 +187,7 @@ class RawatInap(db.Model):
     catatan = db.relationship("Catatan", back_populates="rawat",
                               order_by="Catatan.waktu.desc()",
                               cascade="all, delete-orphan")
+    rme = db.relationship("Rme", back_populates="rawat")
 
     @property
     def bed_sekarang(self):
@@ -188,6 +241,46 @@ class Catatan(db.Model):
     penulis = db.relationship("User")
 
 
+class Rme(db.Model):
+    """Rekam medis elektronik: satu baris per pertemuan/pemeriksaan (format SOAP)."""
+    __tablename__ = "rme"
+    id = db.Column(db.Integer, primary_key=True)
+    pasien_id = db.Column(db.Integer, db.ForeignKey("pasien.id"), nullable=False)
+    rawat_id = db.Column(db.Integer, db.ForeignKey("rawat_inap.id"))  # opsional
+    dokter_id = db.Column(db.Integer, db.ForeignKey("dokter.id"), nullable=False)
+    penulis_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    waktu = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    jenis = db.Column(db.String(20), nullable=False, default="Rawat jalan")
+    # S - subjective
+    keluhan = db.Column(db.Text)
+    # O - objective
+    tekanan_darah = db.Column(db.String(10))
+    nadi = db.Column(db.Integer)
+    suhu = db.Column(db.Float)
+    respirasi = db.Column(db.Integer)
+    spo2 = db.Column(db.Integer)
+    berat_badan = db.Column(db.Float)
+    tinggi_badan = db.Column(db.Float)
+    pemeriksaan = db.Column(db.Text)
+    # A - assessment
+    kode_icd = db.Column(db.String(10))
+    diagnosa = db.Column(db.String(255), nullable=False)
+    # P - plan
+    rencana = db.Column(db.Text)
+    tindakan = db.Column(db.Text)
+    resep = db.Column(db.Text)
+    pasien = db.relationship("Pasien", back_populates="rme")
+    rawat = db.relationship("RawatInap", back_populates="rme")
+    dokter = db.relationship("Dokter")
+    penulis = db.relationship("User")
+
+    @property
+    def bmi(self):
+        if self.berat_badan and self.tinggi_badan:
+            return round(self.berat_badan / ((self.tinggi_badan / 100) ** 2), 1)
+        return None
+
+
 # --------------------------------------------------------------------------
 # Helper, filter template, keamanan
 # --------------------------------------------------------------------------
@@ -232,7 +325,8 @@ def lindungi_csrf():
 @app.context_processor
 def sisipkan_konteks():
     return dict(user=getattr(g, "user", None), KELAS=KELAS, PENJAMIN=PENJAMIN,
-                GOL_DARAH=GOL_DARAH, CARA_PULANG=CARA_PULANG, today=date.today().isoformat())
+                GOL_DARAH=GOL_DARAH, CARA_PULANG=CARA_PULANG, today=date.today().isoformat(),
+                JENIS_RME=JENIS_RME, ICD10=ICD10)
 
 
 def login_required(f):
@@ -384,6 +478,8 @@ def _isi_pasien(p, f, lahir):
     p.telepon = f.get("telepon", "").strip()
     p.gol_darah = f.get("gol_darah") if f.get("gol_darah") in GOL_DARAH else "-"
     p.penjamin = f.get("penjamin") if f.get("penjamin") in PENJAMIN else "Umum"
+    p.alergi = f.get("alergi", "").strip()[:255]
+    p.riwayat_penyakit = f.get("riwayat_penyakit", "").strip()
 
 
 @app.route("/pasien/baru", methods=["GET", "POST"])
@@ -425,7 +521,8 @@ def pasien_ubah(id):
         return render_template("pasien_form.html", pasien=p, form=request.form)
     form = dict(nama=p.nama, jenis_kelamin=p.jenis_kelamin,
                 tgl_lahir=p.tgl_lahir.isoformat(), alamat=p.alamat, telepon=p.telepon,
-                gol_darah=p.gol_darah, penjamin=p.penjamin)
+                gol_darah=p.gol_darah, penjamin=p.penjamin, alergi=p.alergi,
+                riwayat_penyakit=p.riwayat_penyakit)
     return render_template("pasien_form.html", pasien=p, form=form)
 
 
@@ -744,6 +841,179 @@ def rawat_pulang(id):
 
 
 # --------------------------------------------------------------------------
+# Rekam medis elektronik (RME)
+# --------------------------------------------------------------------------
+def _angka(nilai, tipe, minimum=None, maksimum=None):
+    """(nilai, ok). Kosong dianggap None dan valid."""
+    nilai = (nilai or "").strip().replace(",", ".")
+    if not nilai:
+        return None, True
+    try:
+        n = tipe(nilai)
+    except ValueError:
+        return None, False
+    if (minimum is not None and n < minimum) or (maksimum is not None and n > maksimum):
+        return None, False
+    return n, True
+
+
+def _baca_rme(f, pasien):
+    """Validasi form RME. Kembalikan (daftar_error, dict_data)."""
+    errors, d = [], {}
+    d["waktu"] = parse_dt(f.get("waktu"))
+    if not d["waktu"]:
+        errors.append("Tanggal dan jam pemeriksaan tidak valid.")
+    elif d["waktu"] > datetime.now() + timedelta(minutes=5):
+        errors.append("Waktu pemeriksaan tidak boleh di masa depan.")
+    d["jenis"] = f.get("jenis")
+    if d["jenis"] not in JENIS_RME:
+        errors.append("Pilih jenis pelayanan.")
+    dokter = db.session.get(Dokter, f.get("dokter_id", type=int)) if f.get("dokter_id") else None
+    if not dokter:
+        errors.append("Pilih dokter pemeriksa.")
+    d["dokter_id"] = dokter.id if dokter else None
+    rawat_id = f.get("rawat_id", type=int) if f.get("rawat_id") else None
+    if rawat_id and rawat_id not in [r.id for r in pasien.rawat]:
+        errors.append("Data rawat inap tidak sesuai dengan pasien ini.")
+        rawat_id = None
+    d["rawat_id"] = rawat_id
+    d["diagnosa"] = f.get("diagnosa", "").strip()
+    if not d["diagnosa"]:
+        errors.append("Diagnosa wajib diisi.")
+    d["kode_icd"] = f.get("kode_icd", "").strip().upper()[:10]
+    d["tekanan_darah"] = f.get("tekanan_darah", "").strip()[:10]
+    for kolom, tipe, lo, hi, label in [("nadi", int, 20, 300, "Nadi"),
+                                       ("suhu", float, 30, 45, "Suhu"),
+                                       ("respirasi", int, 4, 80, "Respirasi"),
+                                       ("spo2", int, 30, 100, "SpO2"),
+                                       ("berat_badan", float, 0.5, 500, "Berat badan"),
+                                       ("tinggi_badan", float, 20, 250, "Tinggi badan")]:
+        d[kolom], ok = _angka(f.get(kolom), tipe, lo, hi)
+        if not ok:
+            errors.append(f"{label} tidak valid. Isi dengan angka yang masuk akal atau kosongkan.")
+    for kolom in ("keluhan", "pemeriksaan", "rencana", "tindakan", "resep"):
+        d[kolom] = f.get(kolom, "").strip()
+    return errors, d
+
+
+def _form_dari_rme(r):
+    return dict(waktu=dt_input(r.waktu), jenis=r.jenis, dokter_id=r.dokter_id,
+                rawat_id=r.rawat_id or "", keluhan=r.keluhan, tekanan_darah=r.tekanan_darah,
+                nadi=r.nadi, suhu=r.suhu, respirasi=r.respirasi, spo2=r.spo2,
+                berat_badan=r.berat_badan, tinggi_badan=r.tinggi_badan,
+                pemeriksaan=r.pemeriksaan, kode_icd=r.kode_icd, diagnosa=r.diagnosa,
+                rencana=r.rencana, tindakan=r.tindakan, resep=r.resep)
+
+
+def _boleh_ubah_rme(r):
+    return g.user.role == "admin" or r.penulis_id == g.user.id
+
+
+@app.route("/rme")
+@login_required
+def rme_list():
+    q = request.args.get("q", "").strip()
+    jenis = request.args.get("jenis", "")
+    dokter_id = request.args.get("dokter", type=int)
+    page = request.args.get("page", 1, type=int)
+    query = Rme.query.join(Pasien, Rme.pasien_id == Pasien.id).join(Dokter, Rme.dokter_id == Dokter.id)
+    if q:
+        like = f"%{q}%"
+        query = query.filter(or_(Pasien.nama.ilike(like), Pasien.no_rm.ilike(like),
+                                 Rme.diagnosa.ilike(like), Rme.kode_icd.ilike(like),
+                                 Rme.keluhan.ilike(like), Rme.resep.ilike(like),
+                                 Dokter.nama.ilike(like)))
+    if jenis in JENIS_RME:
+        query = query.filter(Rme.jenis == jenis)
+    if dokter_id:
+        query = query.filter(Rme.dokter_id == dokter_id)
+    pagination = query.order_by(Rme.waktu.desc()).paginate(page=page, per_page=10, error_out=False)
+    return render_template("rme_list.html", pagination=pagination, q=q, jenis=jenis,
+                           dokter_id=dokter_id, dokter=Dokter.query.order_by(Dokter.nama).all())
+
+
+@app.route("/pasien/<int:id>/rme")
+@login_required
+def rme_pasien(id):
+    pasien = db.get_or_404(Pasien, id)
+    q = request.args.get("q", "").strip()
+    query = Rme.query.filter(Rme.pasien_id == id)
+    if q:
+        like = f"%{q}%"
+        query = query.filter(or_(Rme.diagnosa.ilike(like), Rme.kode_icd.ilike(like),
+                                 Rme.keluhan.ilike(like), Rme.resep.ilike(like),
+                                 Rme.tindakan.ilike(like)))
+    return render_template("rme_pasien.html", pasien=pasien, q=q,
+                           entri=query.order_by(Rme.waktu.desc()).all())
+
+
+@app.route("/pasien/<int:id>/rme/baru", methods=["GET", "POST"])
+@login_required
+def rme_baru(id):
+    pasien = db.get_or_404(Pasien, id)
+    if request.method == "POST":
+        errors, data = _baca_rme(request.form, pasien)
+        if not errors:
+            r = Rme(pasien_id=pasien.id, penulis_id=g.user.id, **data)
+            db.session.add(r)
+            db.session.commit()
+            flash("Catatan rekam medis tersimpan.", "success")
+            return redirect(url_for("rme_pasien", id=pasien.id))
+        for e in errors:
+            flash(e, "danger")
+        form = request.form
+    else:
+        aktif = pasien.rawat_aktif
+        rawat_id = request.args.get("rawat_id", type=int) or (aktif.id if aktif else "")
+        dokter_id = aktif.dokter_id if aktif else ""
+        form = dict(waktu=dt_input(datetime.now()), jenis="Rawat inap" if aktif else "Rawat jalan",
+                    dokter_id=dokter_id, rawat_id=rawat_id)
+    return render_template("rme_form.html", pasien=pasien, r=None, form=form,
+                           dokter_opts=Dokter.query.order_by(Dokter.nama).all())
+
+
+@app.route("/rme/<int:id>")
+@login_required
+def rme_detail(id):
+    r = db.get_or_404(Rme, id)
+    return render_template("rme_detail.html", r=r, boleh_ubah=_boleh_ubah_rme(r))
+
+
+@app.route("/rme/<int:id>/ubah", methods=["GET", "POST"])
+@login_required
+def rme_ubah(id):
+    r = db.get_or_404(Rme, id)
+    if not _boleh_ubah_rme(r):
+        abort(403)
+    if request.method == "POST":
+        errors, data = _baca_rme(request.form, r.pasien)
+        if not errors:
+            for k, v in data.items():
+                setattr(r, k, v)
+            db.session.commit()
+            flash("Catatan rekam medis diperbarui.", "success")
+            return redirect(url_for("rme_detail", id=r.id))
+        for e in errors:
+            flash(e, "danger")
+        form = request.form
+    else:
+        form = _form_dari_rme(r)
+    return render_template("rme_form.html", pasien=r.pasien, r=r, form=form,
+                           dokter_opts=Dokter.query.order_by(Dokter.nama).all())
+
+
+@app.route("/rme/<int:id>/hapus", methods=["POST"])
+@admin_required
+def rme_hapus(id):
+    r = db.get_or_404(Rme, id)
+    pid = r.pasien_id
+    db.session.delete(r)
+    db.session.commit()
+    flash("Catatan rekam medis dihapus.", "success")
+    return redirect(url_for("rme_pasien", id=pid))
+
+
+# --------------------------------------------------------------------------
 # Error page
 # --------------------------------------------------------------------------
 @app.errorhandler(400)
@@ -751,7 +1021,7 @@ def rawat_pulang(id):
 @app.errorhandler(404)
 def error(e):
     pesan = {400: "Permintaan tidak valid. Muat ulang halaman lalu coba lagi.",
-             403: "Halaman ini hanya untuk admin.",
+             403: "Anda tidak punya akses ke halaman ini.",
              404: "Halaman atau data tidak ditemukan."}[e.code]
     return render_template("error.html", kode=e.code, pesan=pesan), e.code
 
@@ -810,6 +1080,17 @@ def seed():
                    alamat=alamat, telepon=tel, gol_darah=gol, penjamin=pj)
         pasien.append(p)
         db.session.add(p)
+    for i, (alergi, riwayat) in {
+        0: ("Tidak ada alergi obat", "Hipertensi sejak 2019, kontrol rutin"),
+        1: ("Alergi penisilin (ruam)", "Hipertensi dan dislipidemia sejak 2015"),
+        3: ("Alergi seafood", "Tidak ada riwayat penyakit kronis"),
+        4: ("Tidak ada alergi", "Imunisasi dasar lengkap"),
+        5: ("Alergi sulfa", "Diabetes melitus tipe 2 sejak 2012"),
+        9: ("Tidak ada alergi", "Riwayat merokok 30 tahun, hipertensi"),
+        10: ("Alergi debu", "Asma sejak remaja"),
+        12: ("Alergi ibuprofen (sesak)", "Gastritis kronis"),
+    }.items():
+        pasien[i].alergi, pasien[i].riwayat_penyakit = alergi, riwayat
     db.session.flush()
 
     sekarang = datetime.now()
@@ -826,6 +1107,18 @@ def seed():
         (7, 2, 11, 9, "Apendisitis akut, pasca apendektomi", 4),
         (8, 0, 15, 12, "Pneumonia komunitas", 5),
     ]
+    RME_KASUS = {
+        0: ("A91", "Rawat inap, pantau trombosit dan hematokrit tiap 12 jam", "Infus RL 500 ml; Paracetamol 500 mg 3x1"),
+        1: ("I50.0", "Batasi cairan, monitor balans cairan dan EKG", "Furosemid 40 mg 1x1; Captopril 12,5 mg 2x1"),
+        2: ("O82", "Mobilisasi dini, rawat luka operasi", "Asam mefenamat 500 mg 3x1; Cefadroxil 500 mg 2x1"),
+        3: ("S82.2", "Imobilisasi, kontrol nyeri, fisioterapi bertahap", "Ketorolac 30 mg IV 3x1; Ceftriaxone 1 g IV 2x1"),
+        4: ("A09", "Rehidrasi, diet lunak, pantau frekuensi diare", "Zinc 20 mg 1x1; Oralit setiap diare"),
+        5: ("E11.9", "Atur diet DM, koreksi gula darah, edukasi", "Insulin aspart sesuai skala; Metformin 500 mg 2x1"),
+        6: ("A01.0", "Tirah baring, diet lunak, observasi demam", "Ceftriaxone 2 g IV 1x1; Paracetamol 500 mg 3x1"),
+        9: ("I21.9", "Monitor EKG kontinu, rencana angiografi koroner", "Aspirin 80 mg 1x1; Clopidogrel 75 mg 1x1; Atorvastatin 40 mg 1x1"),
+        7: ("K35.8", "Pasca apendektomi, mobilisasi dan diet bertahap", "Ceftriaxone 1 g IV 2x1; Ketorolac 30 mg IV 3x1"),
+        8: ("J18.9", "Oksigen bila SpO2 < 94%, antibiotik sesuai pedoman", "Levofloksasin 750 mg 1x1; Ambroksol 30 mg 3x1"),
+    }
     for pi, di, bi, hari, diag, lama in kasus:
         masuk = (sekarang - timedelta(days=hari)).replace(hour=9, minute=20, second=0, microsecond=0)
         r = RawatInap(no_rawat=f"RI-{masuk:%Y%m%d}-{pi + 1:03d}", pasien=pasien[pi],
@@ -840,6 +1133,15 @@ def seed():
                                           "Keluhan membaik, mulai mobilisasi"][h % 3],
                 instruksi=["Lanjutkan infus dan obat oral", "Diet lunak, pantau cairan",
                            "Evaluasi ulang besok pagi"][h % 3]))
+        icd, rencana, resep = RME_KASUS[pi]
+        r.rme.append(Rme(
+            pasien=pasien[pi], dokter=dokter[di], penulis_id=2, waktu=masuk + timedelta(hours=1),
+            jenis="Rawat inap", keluhan=f"Pasien masuk untuk perawatan dengan diagnosa awal: {diag}.",
+            tekanan_darah="120/80", nadi=84, suhu=37.8, respirasi=20, spo2=97,
+            berat_badan=60 + pi, tinggi_badan=160 + pi,
+            pemeriksaan="Keadaan umum sedang, kesadaran compos mentis. Pemeriksaan fisik sesuai diagnosa.",
+            kode_icd=icd, diagnosa=diag, rencana=rencana, tindakan="Pemasangan infus dan observasi tanda vital",
+            resep=resep))
         if lama is not None:
             keluar = masuk + timedelta(days=lama, hours=3)
             rb.selesai = keluar
@@ -848,6 +1150,23 @@ def seed():
             r.ringkasan_pulang = "Kondisi stabil, kontrol rawat jalan 1 minggu."
             r.total_biaya = rb.biaya
         db.session.add(r)
+    rawat_jalan = [
+        (10, 0, 6, "Batuk pilek dan nyeri tenggorokan 3 hari", "J06.9", "Infeksi saluran napas atas akut", "Istirahat, banyak minum", "Paracetamol 500 mg 3x1; CTM 4 mg 2x1"),
+        (11, 0, 12, "Nyeri ulu hati, mual setelah makan pedas", "K30", "Dispepsia", "Hindari makanan pedas dan asam", "Omeprazol 20 mg 2x1; Antasida 3x1"),
+        (12, 0, 20, "Perut perih dan sering sendawa", "K29.7", "Gastritis", "Makan teratur, kurangi kopi", "Lansoprazol 30 mg 1x1; Sukralfat sirup 3x1"),
+        (13, 4, 8, "Pusing dan tengkuk berat", "I10", "Hipertensi esensial", "Diet rendah garam, kontrol 2 minggu", "Amlodipin 10 mg 1x1"),
+        (5, 0, 40, "Kontrol rutin diabetes, kadang lemas", "E11.9", "Diabetes melitus tipe 2", "Cek HbA1c, edukasi diet", "Metformin 500 mg 2x1; Glimepirid 2 mg 1x1"),
+        (3, 2, 30, "Gatal dan ruam kemerahan di lengan", "L30.9", "Dermatitis", "Hindari alergen, gunakan pelembap", "Cetirizin 10 mg 1x1; Hidrokortison krim 1%"),
+        (7, 1, 18, "Nyeri berkemih dan sering BAK", "N39.0", "Infeksi saluran kemih", "Perbanyak minum air putih", "Ciprofloxacin 500 mg 2x1"),
+    ]
+    for pi, di, hari_lalu, keluhan, icd, diag, rencana, resep in rawat_jalan:
+        db.session.add(Rme(
+            pasien=pasien[pi], dokter=dokter[di], penulis_id=2, jenis="Rawat jalan",
+            waktu=(sekarang - timedelta(days=hari_lalu)).replace(hour=10, minute=15, second=0, microsecond=0),
+            keluhan=keluhan, tekanan_darah="130/80" if icd == "I10" else "120/80", nadi=80,
+            suhu=36.8, respirasi=18, spo2=98, berat_badan=62 + pi, tinggi_badan=158 + pi,
+            pemeriksaan="Keadaan umum baik, tidak tampak sakit berat.", kode_icd=icd,
+            diagnosa=diag, rencana=rencana, tindakan="-", resep=resep))
     db.session.commit()
 
 

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}RME {{ r.pasien.nama }}{% endblock %}
+{% block header %}
+<div><h1>Catatan rekam medis</h1>
+<p class="sub"><a href="{{ url_for('rme_pasien', id=r.pasien_id) }}">{{ r.pasien.nama }}</a>, {{ r.pasien.no_rm }}, {{ r.waktu|tglwaktu }}</p></div>
+<div class="head-actions">
+  <button class="btn btn-outline-secondary" onclick="window.print()">Cetak</button>
+  {% if boleh_ubah %}<a class="btn btn-primary" href="{{ url_for('rme_ubah', id=r.id) }}">Ubah catatan</a>{% endif %}
+</div>
+{% endblock %}
+{% block content %}
+{% if r.pasien.alergi %}<div class="alert alert-warning">Alergi: {{ r.pasien.alergi }}</div>{% endif %}
+<div class="row g-4">
+  <div class="col-lg-4">
+    <section class="panel">
+      <h2>Kunjungan</h2>
+      <dl class="facts">
+        <dt>Pelayanan</dt><dd>{{ r.jenis }}</dd>
+        <dt>Dokter</dt><dd>{{ r.dokter.nama }}<small class="d-block text-muted">{{ r.dokter.spesialis }}</small></dd>
+        {% if r.rawat %}<dt>Rawat inap</dt><dd><a href="{{ url_for('rawat_detail', id=r.rawat_id) }}">{{ r.rawat.no_rawat }}</a></dd>{% endif %}
+        <dt>Dicatat oleh</dt><dd>{{ r.penulis.nama if r.penulis else '-' }}</dd>
+      </dl>
+      <h2 class="mt-4">Tanda vital</h2>
+      <dl class="facts">
+        <dt>Tekanan darah</dt><dd>{{ r.tekanan_darah or '-' }}</dd>
+        <dt>Nadi</dt><dd>{{ (r.nadi|string + ' x/menit') if r.nadi else '-' }}</dd>
+        <dt>Suhu</dt><dd>{{ (r.suhu|string|replace('.', ',') + ' °C') if r.suhu else '-' }}</dd>
+        <dt>Respirasi</dt><dd>{{ (r.respirasi|string + ' x/menit') if r.respirasi else '-' }}</dd>
+        <dt>SpO2</dt><dd>{{ (r.spo2|string + '%') if r.spo2 else '-' }}</dd>
+        <dt>Berat / tinggi</dt><dd>{{ r.berat_badan or '-' }} kg / {{ r.tinggi_badan or '-' }} cm</dd>
+        <dt>BMI</dt><dd>{{ r.bmi|string|replace('.', ',') if r.bmi else '-' }}</dd>
+      </dl>
+    </section>
+  </div>
+  <div class="col-lg-8">
+    <section class="panel soap">
+      <h2>Subjective</h2><p>{{ r.keluhan or '-' }}</p>
+      <h2>Objective</h2><p>{{ r.pemeriksaan or '-' }}</p>
+      <h2>Assessment</h2><p>{% if r.kode_icd %}<span class="chip">{{ r.kode_icd }}</span> {% endif %}<strong>{{ r.diagnosa }}</strong></p>
+      <h2>Plan</h2>
+      <p><em>Rencana:</em> {{ r.rencana or '-' }}</p>
+      <p><em>Tindakan:</em> {{ r.tindakan or '-' }}</p>
+      <p><em>Resep:</em></p>
+      {% if r.resep %}<ul class="rx">{% for baris in r.resep.splitlines() if baris.strip() %}<li>{{ baris }}</li>{% endfor %}</ul>{% else %}<p>-</p>{% endif %}
+    </section>
+    {% if user.role == 'admin' %}
+    <form method="post" action="{{ url_for('rme_hapus', id=r.id) }}" onsubmit="return confirm('Hapus catatan RME ini?')">{{ csrf() }}
+      <button class="btn btn-sm btn-outline-danger">Hapus catatan</button></form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

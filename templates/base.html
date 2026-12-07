@@ -33,6 +33,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.8M17 15a5 5 0 0 1 3.5 4.8"/></svg>
         <span>Pasien</span>
       </a>
+      <a href="{{ url_for('rme_list') }}" class="{{ 'on' if ep.startswith('rme') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6m-3-3h6"/></svg>
+        <span>Rekam medis</span>
+      </a>
       <a href="{{ url_for('kamar_list') }}" class="{{ 'on' if ep.startswith('kamar') or ep.startswith('bed') }}">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V7m0 9h18v4m-18-8h6V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3h6a2 2 0 0 1 2 2v2M6 20v1m13-1v1"/></svg>
         <span>Kamar dan bed</span>

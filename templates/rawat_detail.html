@@ -6,12 +6,14 @@
   <h1>{{ r.pasien.nama }} {{ status(r.status) }}</h1>
   <p class="sub">{{ r.no_rawat }}, <a href="{{ url_for('pasien_detail', id=r.pasien.id) }}">{{ r.pasien.no_rm }}</a></p>
 </div>
-{% if r.status == 'dirawat' %}
 <div class="head-actions">
+  <a class="btn btn-outline-secondary" href="{{ url_for('rme_pasien', id=r.pasien_id) }}">Rekam medis</a>
+{% if r.status == 'dirawat' %}
+  <a class="btn btn-outline-secondary" href="{{ url_for('rme_baru', id=r.pasien_id, rawat_id=r.id) }}">Catat RME</a>
   <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalPindah">Pindah kamar</button>
   <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalPulang">Pulangkan pasien</button>
-</div>
 {% endif %}
+</div>
 {% endblock %}
 {% block content %}
 <div class="row g-4">

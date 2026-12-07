@@ -28,6 +28,7 @@
         <td>{% if p.rawat_aktif %}<a class="pill pill-rawat" href="{{ url_for('rawat_detail', id=p.rawat_aktif.id) }}">Sedang dirawat</a>{% else %}<span class="text-muted">Tidak dirawat</span>{% endif %}</td>
         <td class="text-end actions">
           {% if not p.rawat_aktif %}<a href="{{ url_for('rawat_baru', pasien_id=p.id) }}">Rawat inap</a>{% endif %}
+          <a href="{{ url_for('rme_pasien', id=p.id) }}">RME</a>
           <a href="{{ url_for('pasien_ubah', id=p.id) }}">Ubah</a>
         </td>
       </tr>

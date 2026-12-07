@@ -5,6 +5,7 @@
 <div><h1>{{ pasien.nama }}</h1><p class="sub">{{ pasien.no_rm }}</p></div>
 <div class="head-actions">
   <a class="btn btn-outline-secondary" href="{{ url_for('pasien_ubah', id=pasien.id) }}">Ubah data</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('rme_pasien', id=pasien.id) }}">Rekam medis ({{ pasien.rme|length }})</a>
   {% if not pasien.rawat_aktif %}<a class="btn btn-primary" href="{{ url_for('rawat_baru', pasien_id=pasien.id) }}">Rawat inap</a>
   {% else %}<a class="btn btn-primary" href="{{ url_for('rawat_detail', id=pasien.rawat_aktif.id) }}">Buka rawat inap aktif</a>{% endif %}
 </div>
@@ -21,6 +22,8 @@
         <dt>Penjamin</dt><dd>{{ pasien.penjamin }}</dd>
         <dt>Telepon</dt><dd>{{ pasien.telepon or '-' }}</dd>
         <dt>Alamat</dt><dd>{{ pasien.alamat or '-' }}</dd>
+        <dt>Alergi</dt><dd>{{ pasien.alergi or '-' }}</dd>
+        <dt>Riwayat penyakit</dt><dd>{{ pasien.riwayat_penyakit or '-' }}</dd>
       </dl>
       {% if user.role == 'admin' %}
       <form method="post" action="{{ url_for('pasien_hapus', id=pasien.id) }}" onsubmit="return confirm('Hapus data pasien ini?')">{{ csrf() }}

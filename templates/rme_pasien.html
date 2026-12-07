@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}RME {{ pasien.nama }}{% endblock %}
+{% block header %}
+<div><h1>Rekam medis: {{ pasien.nama }}</h1>
+<p class="sub">{{ pasien.no_rm }}, {{ pasien.umur }} tahun, {{ 'laki-laki' if pasien.jenis_kelamin == 'L' else 'perempuan' }}, golongan darah {{ pasien.gol_darah }}</p></div>
+<div class="head-actions">
+  <a class="btn btn-outline-secondary" href="{{ url_for('pasien_detail', id=pasien.id) }}">Data pasien</a>
+  <a class="btn btn-primary" href="{{ url_for('rme_baru', id=pasien.id) }}">Tambah catatan RME</a>
+</div>
+{% endblock %}
+{% block content %}
+<section class="panel allergy {{ 'allergy-on' if pasien.alergi and 'tidak ada' not in pasien.alergi.lower() }}">
+  <div class="row g-3">
+    <div class="col-md-5"><h2>Alergi</h2><p class="mb-0">{{ pasien.alergi or 'Belum dicatat' }}</p></div>
+    <div class="col-md-7"><h2>Riwayat penyakit</h2><p class="mb-0">{{ pasien.riwayat_penyakit or 'Belum dicatat' }}</p></div>
+  </div>
+  <p class="form-text mb-0 mt-2"><a href="{{ url_for('pasien_ubah', id=pasien.id) }}">Perbarui alergi dan riwayat penyakit</a></p>
+</section>
+
+<form class="filters" method="get">
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Cari diagnosa, kode ICD-10, keluhan, atau obat" aria-label="Cari catatan">
+  <button class="btn btn-primary">Cari</button>
+  {% if q %}<a class="btn btn-link" href="{{ url_for('rme_pasien', id=pasien.id) }}">Atur ulang</a>{% endif %}
+</form>
+
+{% for r in entri %}
+<article class="panel rme-item">
+  <header>
+    <div>
+      <strong>{{ r.waktu|tglwaktu }}</strong>
+      <span class="pill pill-pulang">{{ r.jenis }}</span>
+    </div>
+    <span class="text-muted">{{ r.dokter.nama }}</span>
+  </header>
+  <p class="dx">{% if r.kode_icd %}<span class="chip">{{ r.kode_icd }}</span> {% endif %}{{ r.diagnosa }}</p>
+  <div class="vitals">
+    {% if r.tekanan_darah %}<span>TD {{ r.tekanan_darah }}</span>{% endif %}
+    {% if r.nadi %}<span>Nadi {{ r.nadi }}/menit</span>{% endif %}
+    {% if r.suhu %}<span>Suhu {{ r.suhu|string|replace('.', ',') }} °C</span>{% endif %}
+    {% if r.respirasi %}<span>RR {{ r.respirasi }}/menit</span>{% endif %}
+    {% if r.spo2 %}<span>SpO2 {{ r.spo2 }}%</span>{% endif %}
+    {% if r.bmi %}<span>BMI {{ r.bmi|string|replace('.', ',') }}</span>{% endif %}
+  </div>
+  {% if r.keluhan %}<p><em>Keluhan:</em> {{ r.keluhan }}</p>{% endif %}
+  {% if r.resep %}<p><em>Resep:</em> {{ r.resep }}</p>{% endif %}
+  <a href="{{ url_for('rme_detail', id=r.id) }}">Buka catatan lengkap</a>
+</article>
+{% else %}
+<p class="empty panel">{% if q %}Tidak ada catatan yang cocok dengan pencarian.{% else %}Pasien ini belum punya catatan rekam medis. Klik Tambah catatan RME untuk mulai.{% endif %}</p>
+{% endfor %}
+{% endblock %}

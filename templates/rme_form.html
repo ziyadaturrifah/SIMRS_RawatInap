@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'Ubah RME' if r else 'Tambah RME' }}{% endblock %}
+{% block header %}
+<div><h1>{{ 'Ubah catatan RME' if r else 'Tambah catatan RME' }}</h1>
+<p class="sub">{{ pasien.nama }}, {{ pasien.no_rm }}{% if pasien.alergi %}. Alergi: {{ pasien.alergi }}{% endif %}</p></div>
+{% endblock %}
+{% block content %}
+<form method="post" class="panel form-narrow">
+  {{ csrf() }}
+  <h2>Kunjungan</h2>
+  <div class="row g-3 mb-4">
+    <div class="col-md-4"><label class="form-label" for="waktu">Tanggal dan jam</label>
+      <input class="form-control" type="datetime-local" id="waktu" name="waktu" value="{{ form.get('waktu','') }}" required></div>
+    <div class="col-md-4"><label class="form-label" for="jenis">Jenis pelayanan</label>
+      <select class="form-select" id="jenis" name="jenis">{% for j in JENIS_RME %}<option {{ 'selected' if form.get('jenis') == j }}>{{ j }}</option>{% endfor %}</select></div>
+    <div class="col-md-4"><label class="form-label" for="dokter">Dokter pemeriksa</label>
+      <select class="form-select" id="dokter" name="dokter_id" required>
+        <option value="">Pilih dokter</option>
+        {% for d in dokter_opts %}<option value="{{ d.id }}" {{ 'selected' if form.get('dokter_id')|string == d.id|string }}>{{ d.nama }}</option>{% endfor %}
+      </select></div>
+    <div class="col-12"><label class="form-label" for="rawat">Terkait rawat inap (opsional)</label>
+      <select class="form-select" id="rawat" name="rawat_id">
+        <option value="">Tidak terkait rawat inap</option>
+        {% for x in pasien.rawat %}<option value="{{ x.id }}" {{ 'selected' if form.get('rawat_id')|string == x.id|string }}>{{ x.no_rawat }}, {{ x.tgl_masuk|tgl }}, {{ x.diagnosa_awal }}</option>{% endfor %}
+      </select></div>
+  </div>
+
+  <h2>Subjective (S)</h2>
+  <label class="form-label" for="keluhan">Keluhan dan riwayat penyakit sekarang</label>
+  <textarea class="form-control mb-4" id="keluhan" name="keluhan" rows="3">{{ form.get('keluhan','') or '' }}</textarea>
+
+  <h2>Objective (O)</h2>
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><label class="form-label" for="td">Tekanan darah</label><input class="form-control" id="td" name="tekanan_darah" placeholder="120/80" value="{{ form.get('tekanan_darah','') or '' }}"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="nadi">Nadi (x/menit)</label><input class="form-control" id="nadi" name="nadi" inputmode="numeric" value="{{ form.get('nadi','') or '' }}"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="suhu">Suhu (°C)</label><input class="form-control" id="suhu" name="suhu" inputmode="decimal" value="{{ form.get('suhu','') or '' }}"></div>
+    <div class="col-6 col-md-3"><label class="form-label" for="rr">Respirasi (x/menit)</label><input class="form-control" id="rr" name="respirasi" inputmode="numeric" value="{{ form.get('respirasi','') or '' }}"></div>
+    <div class="col-4"><label class="form-label" for="spo2">SpO2 (%)</label><input class="form-control" id="spo2" name="spo2" inputmode="numeric" value="{{ form.get('spo2','') or '' }}"></div>
+    <div class="col-4"><label class="form-label" for="bb">Berat badan (kg)</label><input class="form-control" id="bb" name="berat_badan" inputmode="decimal" value="{{ form.get('berat_badan','') or '' }}"></div>
+    <div class="col-4"><label class="form-label" for="tb">Tinggi badan (cm)</label><input class="form-control" id="tb" name="tinggi_badan" inputmode="decimal" value="{{ form.get('tinggi_badan','') or '' }}"></div>
+  </div>
+  <label class="form-label" for="pem">Pemeriksaan fisik dan penunjang</label>
+  <textarea class="form-control mb-4" id="pem" name="pemeriksaan" rows="3">{{ form.get('pemeriksaan','') or '' }}</textarea>
+
+  <h2>Assessment (A)</h2>
+  <div class="row g-3 mb-4">
+    <div class="col-md-3"><label class="form-label" for="icd">Kode ICD-10</label>
+      <input class="form-control" id="icd" name="kode_icd" list="daftar-icd" autocomplete="off" value="{{ form.get('kode_icd','') or '' }}">
+      <datalist id="daftar-icd">{% for k, n in ICD10 %}<option value="{{ k }}">{{ n }}</option>{% endfor %}</datalist></div>
+    <div class="col-md-9"><label class="form-label" for="dx">Diagnosa</label>
+      <input class="form-control" id="dx" name="diagnosa" value="{{ form.get('diagnosa','') or '' }}" required></div>
+  </div>
+
+  <h2>Plan (P)</h2>
+  <label class="form-label" for="renc">Rencana tatalaksana dan edukasi</label>
+  <textarea class="form-control mb-3" id="renc" name="rencana" rows="2">{{ form.get('rencana','') or '' }}</textarea>
+  <label class="form-label" for="tind">Tindakan</label>
+  <textarea class="form-control mb-3" id="tind" name="tindakan" rows="2">{{ form.get('tindakan','') or '' }}</textarea>
+  <label class="form-label" for="resep">Resep obat</label>
+  <textarea class="form-control" id="resep" name="resep" rows="3" placeholder="Satu obat per baris, contoh: Paracetamol 500 mg 3x1">{{ form.get('resep','') or '' }}</textarea>
+
+  <div class="form-actions">
+    <button class="btn btn-primary">Simpan catatan</button>
+    <a class="btn btn-link" href="{{ url_for('rme_detail', id=r.id) if r else url_for('rme_pasien', id=pasien.id) }}">Batal</a>
+  </div>
+</form>
+<script>
+  // Pilih kode ICD-10 dari daftar: nama diagnosa terisi otomatis bila masih kosong.
+  (function () {
+    var nama = {{ dict(ICD10)|tojson }};
+    var icd = document.getElementById('icd'), dx = document.getElementById('dx');
+    icd.addEventListener('change', function () {
+      var k = icd.value.trim().toUpperCase();
+      if (nama[k] && !dx.value.trim()) dx.value = nama[k];
+    });
+  })();
+</script>
+{% endblock %}

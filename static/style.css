@@ -349,3 +349,16 @@ textarea.form-control{min-height:unset}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{scroll-behavior:auto!important;transition:none!important}
 }
+
+/* rekam medis */
+.chip{display:inline-block;padding:.05rem .5rem;border-radius:6px;background:var(--mint);color:#1B5C52;font-weight:600;font-size:.8rem;border:1px solid var(--mint-line)}
+.allergy{border-left:4px solid var(--mint-line)}
+.allergy-on{border-left-color:var(--coral);background:#FFFAF8}
+.allergy h2,.soap h2{font-size:.95rem;margin-bottom:.3rem}
+.rme-item header{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-bottom:.4rem}
+.rme-item .dx{font-weight:600;font-size:1rem;margin:.2rem 0}
+.rme-item p{margin:.25rem 0}.rme-item em,.soap em{font-style:normal;color:var(--muted)}
+.soap h2{margin-top:1.1rem}.soap h2:first-child{margin-top:0}
+.rx{margin:.2rem 0 0;padding-left:1.1rem}
+@media print{.side,.head-actions,.alert,form{display:none!important}.main{padding:0}.panel{border:0}}
+
