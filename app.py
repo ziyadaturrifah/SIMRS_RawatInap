@@ -28,6 +28,8 @@ from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 from bidang import KONDISI_LAINNYA, KONDISI_PER_BIDANG, bidang_kondisi, bidang_sesuai, gabung_diagnosa
 from data_dummy import PASIEN_DUMMY
+from radiologi import (GAMBAR_CONTOH, KATALOG_RADIOLOGI, RADIOLOG_CONTOH, STATUS_HAMIL, TAHAP_RADIOLOGI,
+                       URGENSI_RADIOLOGI, katalog_radiologi, langkah_radiologi, perlu_status_hamil)
 from katalog_klinis import (KATALOG_ALERGEN, KATEGORI_ALERGI, KEPARAHAN_ALERGI,
                             MASTER_ICD10_SEED, SISTEM_KFA, SISTEM_SNOMED,
                             urai_teks_alergi_lama)
@@ -386,6 +388,52 @@ class OrderLab(db.Model):
                 or (jenis.nilai_rujukan_maks is not None and self.hasil > jenis.nilai_rujukan_maks))
 
 
+class OrderRadiologi(db.Model):
+    """Order pemeriksaan radiologi dari rawat inap. Tahap dan hasil dikirim oleh unit Radiologi."""
+    __tablename__ = "order_radiologi"
+    id = db.Column(db.Integer, primary_key=True)
+    rawat_id = db.Column(db.Integer, db.ForeignKey("rawat_inap.id"), nullable=False)
+    no_order = db.Column(db.String(30), unique=True, nullable=False)
+    pemeriksaan = db.Column(db.String(80), nullable=False)
+    urgensi = db.Column(db.String(10), nullable=False, default="Biasa")
+    alasan = db.Column(db.String(255), nullable=False)
+    status_hamil = db.Column(db.String(20))
+    pemesan_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    pemesan_nama = db.Column(db.String(120), nullable=False)
+    tahap = db.Column(db.Integer, nullable=False, default=0)
+    waktu_dipesan = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    waktu_dijadwalkan = db.Column(db.DateTime)
+    waktu_diperiksa = db.Column(db.DateTime)
+    waktu_dinilai = db.Column(db.DateTime)
+    waktu_hasil = db.Column(db.DateTime)
+    jadwal = db.Column(db.DateTime)
+    siap_oleh = db.Column(db.String(120))
+    siap_pada = db.Column(db.DateTime)
+    gambar = db.Column(db.String(120))
+    sumber_gambar = db.Column(db.Text)
+    kesimpulan = db.Column(db.Text)
+    radiolog = db.Column(db.String(120))
+    dibatalkan = db.Column(db.Boolean, nullable=False, default=False)
+    dilihat = db.Column(db.Text)  # JSON {nama dokter: waktu}
+    satusehat_service_request_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), nullable=False, default="belum dikirim")
+    rawat = db.relationship("RawatInap", backref=db.backref(
+        "order_radiologi", order_by="OrderRadiologi.waktu_dipesan.desc()"))
+    pemesan = db.relationship("User", foreign_keys=[pemesan_id])
+
+    @property
+    def waktu_tahap(self):
+        return [self.waktu_dipesan, self.waktu_dijadwalkan, self.waktu_diperiksa,
+                self.waktu_dinilai, self.waktu_hasil]
+
+    @property
+    def dilihat_dict(self):
+        try:
+            return json.loads(self.dilihat or "{}")
+        except ValueError:
+            return {}
+
+
 class ResepItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     rawat_id = db.Column(db.Integer, db.ForeignKey("rawat_inap.id"), nullable=False)
@@ -550,6 +598,9 @@ IZIN = {
     "kirim_resep": {"dokter"},
     "buat_resume": {"dokter"},                 # kelola dan kirim Resume Medis Pulang (Composition)
     "lihat_resume": {"admin", "dokter", "perawat"},
+    "order_radiologi": {"dokter"},             # pesan pemeriksaan radiologi
+    "siapkan_radiologi": {"perawat"},          # tandai pasien siap diantar ke Radiologi
+    "lihat_radiologi": {"admin", "dokter", "perawat"},  # hasil hanya untuk dokter terkait dan perawat
 }
 PERAN_INFO = {
     "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
@@ -1406,7 +1457,190 @@ def rawat_detail(id):
                            pratinjau_ss=pratinjau_teks(r), mode_simulasi=not satusehat_siap(),
                            jenis_lab=JenisLab.query.order_by(JenisLab.nama).all(),
                            obat_opts=Obat.query.filter_by(aktif=True).order_by(Obat.nama).all(),
-                           satusehat_resep_siap=satusehat_siap())
+                           satusehat_resep_siap=satusehat_siap(),
+                           radiologi=konteks_radiologi(r))
+
+
+def _dokter_terkait_radiologi(o, user):
+    """Dokter pemesan atau DPJP pasien."""
+    if not user or user.role != "dokter":
+        return False
+    if o.pemesan_id == user.id or o.pemesan_nama == user.nama:
+        return True
+    return bool(o.rawat.dokter and o.rawat.dokter.nama == user.nama)
+
+
+def akses_radiologi(o, user=None):
+    """Aturan: dokter lain tidak melihat order, admin hanya status, perawat dan dokter terkait melihat hasil."""
+    user = user or g.user
+    peran = user.role if user else None
+    terkait = _dokter_terkait_radiologi(o, user)
+    selesai = o.tahap == 4 and not o.dibatalkan
+    return {
+        "lihat_order": peran in ("admin", "perawat") or terkait,
+        "lihat_hasil": selesai and (peran == "perawat" or terkait),
+        "terkait": terkait,
+        "pemesan": peran == "dokter" and (o.pemesan_id == user.id or o.pemesan_nama == user.nama),
+    }
+
+
+def buat_no_radiologi(waktu):
+    awal = f"RAD-{waktu:%Y%m%d}-"
+    n = OrderRadiologi.query.filter(OrderRadiologi.no_order.like(awal + "%")).count()
+    return f"{awal}{n + 1:03d}"
+
+
+def gambar_tersedia(path):
+    return bool(path) and os.path.exists(os.path.join(app.static_folder, path))
+
+
+def konteks_radiologi(r):
+    """Data panel radiologi untuk pengguna yang sedang login."""
+    orders = []
+    perawat = g.user.role == "perawat"
+    for o in r.order_radiologi:
+        a = akses_radiologi(o)
+        if not a["lihat_order"]:
+            continue
+        dilihat = o.dilihat_dict
+        baru = a["terkait"] and o.tahap == 4 and not o.dibatalkan and g.user.nama not in dilihat
+        perlu_siap = not o.dibatalkan and o.tahap == 1 and not o.siap_pada
+        kat = katalog_radiologi(o.pemeriksaan) or {}
+        orders.append({
+            "o": o, "akses": a, "baru": baru, "aksi": baru or (perawat and perlu_siap),
+            "langkah": langkah_radiologi(o.tahap, o.dibatalkan, bool(o.siap_pada), perawat, baru),
+            "persiapan": kat.get("persiapan", ""), "bisa_siap": perawat and perlu_siap,
+            "bisa_batal": a["pemesan"] and not o.dibatalkan and o.tahap < 2,
+            "ada_gambar": gambar_tersedia(o.gambar), "dilihat": dilihat,
+            "riwayat": [(TAHAP_RADIOLOGI[i], w) for i, w in enumerate(o.waktu_tahap) if w],
+        })
+    orders.sort(key=lambda x: 0 if x["aksi"] else 1)
+    p = r.pasien
+    return {"orders": orders, "katalog": KATALOG_RADIOLOGI, "tahap": TAHAP_RADIOLOGI,
+            "status_hamil": STATUS_HAMIL,
+            "tanya_hamil": p.jenis_kelamin == "P" and 10 <= p.umur <= 55}
+
+
+def _ambil_order_radiologi(id):
+    o = db.get_or_404(OrderRadiologi, id)
+    return o, url_for("rawat_detail", id=o.rawat_id) + "#radiologi"
+
+
+@app.route("/rawat-inap/<int:id>/radiologi", methods=["POST"])
+@izin_wajib("order_radiologi")
+def radiologi_order(id):
+    r = db.get_or_404(RawatInap, id)
+    tujuan = url_for("rawat_detail", id=id) + "#radiologi"
+    if r.status != "dirawat":
+        flash("Order radiologi hanya untuk pasien yang sedang dirawat.", "danger")
+        return redirect(tujuan)
+    f = request.form
+    nama = f.get("pemeriksaan", "")
+    alasan = f.get("alasan", "").strip()[:255]
+    urgensi = f.get("urgensi") if f.get("urgensi") in URGENSI_RADIOLOGI else "Biasa"
+    hamil = f.get("status_hamil") or None
+    wajib_hamil = perlu_status_hamil(nama, r.pasien.jenis_kelamin, r.pasien.umur)
+    errors = []
+    if not katalog_radiologi(nama):
+        errors.append("Pilih jenis pemeriksaan radiologi.")
+    if not alasan:
+        errors.append("Isi alasan pemeriksaan (keterangan klinis).")
+    if wajib_hamil and hamil not in STATUS_HAMIL:
+        errors.append("Isi status kehamilan pasien.")
+    if errors:
+        for e in errors:
+            flash(e, "danger")
+        return redirect(tujuan)
+    kini = datetime.now()
+    o = OrderRadiologi(rawat=r, no_order=buat_no_radiologi(kini), pemeriksaan=nama, urgensi=urgensi,
+                       alasan=alasan, status_hamil=hamil if wajib_hamil else None,
+                       pemesan_id=g.user.id, pemesan_nama=g.user.nama, waktu_dipesan=kini,
+                       # Permintaan pemeriksaan (ServiceRequest) tercatat otomatis, mode simulasi.
+                       satusehat_service_request_id="SIM-SR-" + secrets.token_hex(5),
+                       satusehat_status="simulasi")
+    db.session.add(o)
+    db.session.commit()
+    flash(f"Order {o.pemeriksaan} ({o.no_order}) dikirim ke unit Radiologi.", "success")
+    return redirect(tujuan)
+
+
+@app.route("/radiologi/<int:id>/batal", methods=["POST"])
+@login_required
+def radiologi_batal(id):
+    o, tujuan = _ambil_order_radiologi(id)
+    if not akses_radiologi(o)["pemesan"]:
+        abort(403)
+    if o.dibatalkan or o.tahap >= 2:
+        flash("Order tidak bisa dibatalkan karena pasien sudah diperiksa.", "warning")
+    else:
+        o.dibatalkan = True
+        db.session.commit()
+        flash(f"Order {o.no_order} dibatalkan.", "success")
+    return redirect(tujuan)
+
+
+@app.route("/radiologi/<int:id>/siap", methods=["POST"])
+@izin_wajib("siapkan_radiologi")
+def radiologi_siap(id):
+    o, tujuan = _ambil_order_radiologi(id)
+    if o.dibatalkan or o.tahap != 1 or o.siap_pada:
+        flash("Order ini tidak sedang menunggu persiapan pasien.", "warning")
+    else:
+        o.siap_oleh, o.siap_pada = g.user.nama, datetime.now()
+        db.session.commit()
+        flash("Pasien ditandai siap diantar ke Radiologi.", "success")
+    return redirect(tujuan)
+
+
+@app.route("/radiologi/<int:id>/dilihat", methods=["POST"])
+@login_required
+def radiologi_dilihat(id):
+    o, tujuan = _ambil_order_radiologi(id)
+    if not akses_radiologi(o)["terkait"] or o.tahap != 4:
+        abort(403)
+    d = o.dilihat_dict
+    d[g.user.nama] = f"{datetime.now():%d/%m/%Y %H:%M}"
+    o.dilihat = json.dumps(d)
+    db.session.commit()
+    return redirect(tujuan)
+
+
+@app.route("/radiologi/<int:id>/demo", methods=["POST"])
+@izin_wajib("lihat_radiologi")
+def radiologi_demo(id):
+    """Demo: meniru kiriman status dari unit Radiologi, satu tahap setiap klik."""
+    o, tujuan = _ambil_order_radiologi(id)
+    if not akses_radiologi(o)["lihat_order"]:
+        abort(403)
+    if o.dibatalkan or o.tahap >= 4:
+        return redirect(tujuan)
+    kini = datetime.now()
+    o.tahap += 1
+    if o.tahap == 1:
+        o.waktu_dijadwalkan, o.jadwal = kini, kini + timedelta(hours=1)
+    elif o.tahap == 2:
+        o.waktu_diperiksa = kini
+    elif o.tahap == 3:
+        o.waktu_dinilai = kini
+    else:
+        o.waktu_hasil, o.radiolog = kini, RADIOLOG_CONTOH
+        if o.pemeriksaan.startswith("Rontgen"):
+            contoh = GAMBAR_CONTOH["ccby"]
+            o.gambar, o.kesimpulan, o.sumber_gambar = contoh["file"], contoh["kesimpulan"], contoh["sumber"]
+        else:
+            o.kesimpulan = "Gambar dan kesimpulan lengkap dibuka di sistem Radiologi."
+    db.session.commit()
+    flash(f"(Demo) {o.no_order}: {TAHAP_RADIOLOGI[o.tahap]}.", "success")
+    return redirect(tujuan)
+
+
+@app.route("/radiologi/<int:id>/cetak")
+@login_required
+def radiologi_cetak(id):
+    o, _ = _ambil_order_radiologi(id)
+    if not akses_radiologi(o)["lihat_hasil"]:
+        abort(403)
+    return render_template("radiologi_cetak.html", o=o, r=o.rawat, ada_gambar=gambar_tersedia(o.gambar))
 
 
 @app.route("/rawat-inap/<int:id>/resep", methods=["POST"])
@@ -2589,6 +2823,45 @@ def sinkron_akun():
         db.session.commit()
 
 
+def tambah_radiologi_dummy():
+    """Order radiologi contoh: hanya untuk pasien Nur Aini (DPJP dokter demo), dibuat sekali saja."""
+    dokter_user = User.query.filter_by(role="dokter").order_by(User.id).first()
+    perawat_user = User.query.filter_by(role="perawat").order_by(User.id).first()
+    if not dokter_user or OrderRadiologi.query.filter_by(pemesan_id=dokter_user.id).first():
+        return
+    r = (RawatInap.query.join(Pasien).filter(Pasien.nama == "Nur Aini", RawatInap.status == "dirawat")
+         .order_by(RawatInap.tgl_masuk.desc()).first())
+    if not r:
+        return
+
+    def tambah(**data):
+        o = OrderRadiologi(no_order=buat_no_radiologi(data["waktu_dipesan"]),
+                           satusehat_service_request_id="SIM-SR-" + secrets.token_hex(5),
+                           satusehat_status="simulasi", **data)
+        db.session.add(o)
+        db.session.flush()
+
+    kini = datetime.now().replace(second=0, microsecond=0)
+    m = r.tgl_masuk + timedelta(minutes=40)
+    nih = GAMBAR_CONTOH["nih"]
+    hamil = "Tidak hamil" if perlu_status_hamil("Rontgen Toraks (PA)", r.pasien.jenis_kelamin, r.pasien.umur) else None
+    tambah(rawat=r, pemeriksaan="Rontgen Toraks (PA)", urgensi="Biasa",
+           alasan="Sesak saat aktivitas dan kaki bengkak, curiga kelainan jantung?", status_hamil=hamil,
+           pemesan_id=dokter_user.id, pemesan_nama=dokter_user.nama, tahap=4, waktu_dipesan=m,
+           waktu_dijadwalkan=m + timedelta(minutes=20), jadwal=m + timedelta(minutes=80),
+           siap_oleh=perawat_user.nama if perawat_user else None, siap_pada=m + timedelta(minutes=70),
+           waktu_diperiksa=m + timedelta(minutes=90), waktu_dinilai=m + timedelta(hours=3, minutes=20),
+           waktu_hasil=m + timedelta(hours=3, minutes=35), radiolog=RADIOLOG_CONTOH,
+           gambar=nih["file"], kesimpulan=nih["kesimpulan"], sumber_gambar=nih["sumber"],
+           dilihat=json.dumps({dokter_user.nama: f"{m + timedelta(hours=4):%d/%m/%Y %H:%M}"}))
+    tambah(rawat=r, pemeriksaan="Rontgen Toraks (PA)", urgensi="Cito",
+           alasan="Demam tinggi dan sesak memberat, curiga pneumonia?", status_hamil=hamil,
+           pemesan_id=dokter_user.id, pemesan_nama=dokter_user.nama, tahap=1,
+           waktu_dipesan=kini - timedelta(minutes=80), waktu_dijadwalkan=kini - timedelta(minutes=60),
+           jadwal=kini + timedelta(minutes=30))
+    db.session.commit()
+
+
 def tambah_pasien_dummy():
     """Tambahkan pasien contoh sekali saja, juga ke database lama. No. RM mengikuti urutan biasa."""
     nama0, _, lahir0 = PASIEN_DUMMY[0][:3]
@@ -3021,6 +3294,7 @@ with app.app_context():
                     connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
     seed()
     tambah_pasien_dummy()
+    tambah_radiologi_dummy()
     migrasi_data_klinis()
 
 if __name__ == "__main__":

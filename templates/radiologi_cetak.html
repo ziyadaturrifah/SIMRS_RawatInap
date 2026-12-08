@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Hasil radiologi {{ o.no_order }}{% endblock %}
+{% block header %}
+<div class="no-print">
+  <h1>Hasil pemeriksaan radiologi</h1>
+  <p class="sub">{{ o.no_order }} · {{ r.pasien.nama }} ({{ r.pasien.no_rm }})</p>
+</div>
+<div class="head-actions no-print">
+  <a class="btn btn-outline-secondary" href="{{ url_for('rawat_detail', id=r.id) }}#radiologi">&larr; Detail rawat inap</a>
+  <button type="button" class="btn btn-primary" onclick="window.print()">Cetak / simpan PDF</button>
+</div>
+{% endblock %}
+{% block content %}
+<article class="panel" style="max-width:760px;margin:0 auto">
+  <div class="d-flex justify-content-between align-items-start gap-3 pb-2 mb-3" style="border-bottom:2px solid #0C0D45">
+    <div><h2 class="mb-0">HASIL PEMERIKSAAN RADIOLOGI</h2><div class="text-muted">SIMRS Rawat Inap</div></div>
+    <div class="text-end"><strong>{{ o.no_order }}</strong><div class="text-muted">Hasil: {{ o.waktu_hasil|tglwaktu }}</div></div>
+  </div>
+  <div class="row g-1 mb-3">
+    <div class="col-sm-6"><span class="text-muted">Nama pasien:</span> <strong>{{ r.pasien.nama }}</strong></div>
+    <div class="col-sm-6"><span class="text-muted">No. RM:</span> {{ r.pasien.no_rm }}</div>
+    <div class="col-sm-6"><span class="text-muted">Jenis kelamin / usia:</span> {{ 'Perempuan' if r.pasien.jenis_kelamin == 'P' else 'Laki-laki' }}, {{ r.pasien.umur }} th</div>
+    <div class="col-sm-6"><span class="text-muted">Ruang:</span> {{ r.bed_sekarang.label if r.bed_sekarang else '-' }}</div>
+    <div class="col-sm-6"><span class="text-muted">Dokter pengirim:</span> {{ o.pemesan_nama }}</div>
+    <div class="col-sm-6"><span class="text-muted">Tanggal order:</span> {{ o.waktu_dipesan|tglwaktu }}</div>
+  </div>
+  <p class="mb-1"><span class="text-muted">Pemeriksaan:</span> <strong>{{ o.pemeriksaan }}</strong></p>
+  <p class="mb-3"><span class="text-muted">Keterangan klinis:</span> {{ o.alasan }}</p>
+  <div class="d-flex flex-wrap gap-3 align-items-start">
+    {% if ada_gambar %}<img src="{{ url_for('static', filename=o.gambar) }}" alt="Gambar {{ o.pemeriksaan }}" style="width:170px;height:170px;object-fit:cover;background:#000">{% endif %}
+    <div class="flex-grow-1"><strong>KESIMPULAN</strong><p class="mt-1 mb-0">{{ o.kesimpulan }}</p></div>
+  </div>
+  <div class="d-flex justify-content-end mt-4">
+    <div class="text-center" style="min-width:220px">
+      <div class="text-muted">Dokter radiologi,</div>
+      <div class="my-2 p-1 small" style="border:1px dashed #9EB1E2;color:#3E5BA3">Ditandatangani elektronik</div>
+      <strong>{{ o.radiolog }}</strong>
+    </div>
+  </div>
+  {% if o.sumber_gambar %}<p class="small text-muted mt-4 mb-0">{{ o.sumber_gambar }}</p>{% endif %}
+</article>
+{% endblock %}

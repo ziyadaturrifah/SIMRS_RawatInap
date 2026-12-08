@@ -1,0 +1,171 @@
+{# Panel radiologi di detail rawat inap. Data dari konteks_radiologi(r) di app.py. #}
+<section class="panel" id="radiologi">
+  <h2>Pemeriksaan radiologi</h2>
+  <p class="small text-muted">Dokter memesan dari sini. Pemeriksaan dan penilaian gambar dilakukan di unit Radiologi; hasilnya otomatis muncul di halaman ini.</p>
+
+  {% if r.status == 'dirawat' and bisa('order_radiologi') %}
+  <button class="btn btn-primary mb-3" type="button" data-bs-toggle="collapse" data-bs-target="#formRadiologi" aria-expanded="false" aria-controls="formRadiologi">+ Buat order radiologi</button>
+  <div class="collapse" id="formRadiologi">
+    <form method="post" action="{{ url_for('radiologi_order', id=r.id) }}" class="panel bg-light mb-3">
+      {{ csrf() }}
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label" for="radJenis">Jenis pemeriksaan</label>
+          <select class="form-select" id="radJenis" name="pemeriksaan" required>
+            <option value="">Pilih pemeriksaan</option>
+            {% for k in radiologi.katalog %}<option value="{{ k.nama }}" data-persiapan="{{ k.persiapan }}" data-sinar="{{ 1 if k.sinar else 0 }}" data-kontras="{{ 1 if k.kontras else 0 }}">{{ k.nama }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <span class="form-label d-block">Seberapa mendesak?</span>
+          <div class="btn-group" role="group" aria-label="Urgensi">
+            <input type="radio" class="btn-check" name="urgensi" id="radBiasa" value="Biasa" checked>
+            <label class="btn btn-outline-primary" for="radBiasa">Biasa</label>
+            <input type="radio" class="btn-check" name="urgensi" id="radCito" value="Cito">
+            <label class="btn btn-outline-primary" for="radCito">Cito (segera)</label>
+          </div>
+        </div>
+        <div class="col-12">
+          <span class="form-label d-block">Diagnosis pasien</span>
+          <span class="form-control bg-white text-muted">{{ (r.kode_icd ~ ' · ') if r.kode_icd }}{{ r.diagnosa_awal }} <small>(dari admisi)</small></span>
+        </div>
+        <div class="col-12">
+          <label class="form-label" for="radAlasan">Alasan pemeriksaan <small class="text-muted">(keterangan klinis)</small></label>
+          <input class="form-control" id="radAlasan" name="alasan" maxlength="255" required placeholder="Apa yang ingin diketahui? Contoh: curiga ada cairan di paru kiri?">
+        </div>
+        {% if radiologi.tanya_hamil %}
+        <div class="col-12" id="radHamil" hidden>
+          <span class="form-label d-block">Kemungkinan hamil? <small class="text-muted">(wajib untuk rontgen/CT pada perempuan usia subur)</small></span>
+          {% for h in radiologi.status_hamil %}
+          <div class="form-check form-check-inline">
+            <input class="form-check-input" type="radio" name="status_hamil" id="radHamil{{ loop.index }}" value="{{ h }}">
+            <label class="form-check-label" for="radHamil{{ loop.index }}">{{ h }}</label>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div class="col-12">
+          <div class="small text-muted" id="radPersiapan"></div>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary">Kirim order ke Radiologi</button>
+        <button class="btn btn-link" type="button" data-bs-toggle="collapse" data-bs-target="#formRadiologi">Batal</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% for x in radiologi.orders %}
+  {% set o = x.o %}
+  <article class="lab-order">
+    <div class="lab-order-heading">
+      <div>
+        <strong>{{ o.pemeriksaan }}</strong>
+        {% if o.urgensi == 'Cito' %}<span class="badge text-bg-danger ms-1">Cito · segera</span>{% else %}<span class="badge text-bg-light border ms-1">Biasa</span>{% endif %}
+        {% if x.baru %}<span class="badge ms-1" style="background:#A33452">Hasil baru</span>{% endif %}
+        <small class="d-block text-muted">{{ o.no_order }} · Dipesan {{ o.waktu_dipesan|tglwaktu }} oleh {{ o.pemesan_nama }}</small>
+        <small class="d-block text-muted">Alasan: {{ o.alasan }}</small>
+      </div>
+      {% if o.dibatalkan %}<span class="pill">Dibatalkan</span>
+      {% elif o.tahap == 4 %}<span class="pill pill-pulang">Hasil keluar</span>
+      {% else %}<span class="pill pill-rawat">{{ radiologi.tahap[o.tahap] }}</span>{% endif %}
+    </div>
+
+    <p class="small fw-semibold rounded px-3 py-2 mt-2 mb-2" style="{{ 'background:#FBE7EC;color:#A33452' if x.aksi else 'background:#F4F6FD;color:#3E5BA3' }}">{{ x.langkah }}</p>
+
+    {% if not o.dibatalkan %}
+    <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
+      <div class="d-flex gap-1" style="width:160px" aria-hidden="true">
+        {% for t in radiologi.tahap %}<span class="flex-fill rounded-pill" style="height:6px;background:{{ '#2BA3AC' if loop.index0 <= o.tahap else '#DDE3F3' }}"></span>{% endfor %}
+      </div>
+      <span>Tahap {{ o.tahap + 1 }} dari 5: {{ radiologi.tahap[o.tahap] }}</span>
+      <details>
+        <summary>Riwayat waktu</summary>
+        <ul class="mb-0 mt-1">{% for label, w in x.riwayat %}<li>{{ label }}: {{ w|tglwaktu }}</li>{% endfor %}</ul>
+      </details>
+    </div>
+    {% endif %}
+
+    {% if not o.dibatalkan and o.tahap < 2 and x.persiapan %}
+    <div class="alert alert-warning py-2 mt-2 mb-0 d-flex flex-wrap align-items-center gap-2 small">
+      <span class="flex-grow-1"><strong>Persiapan:</strong> {{ x.persiapan }}{% if o.jadwal %} Jadwal: {{ o.jadwal|tglwaktu }}.{% endif %}</span>
+      {% if x.bisa_siap %}
+      <form method="post" action="{{ url_for('radiologi_siap', id=o.id) }}">{{ csrf() }}<button class="btn btn-sm btn-success">Pasien siap diantar</button></form>
+      {% endif %}
+      {% if o.siap_pada %}<strong>&#10003; Pasien siap ({{ o.siap_oleh }}, {{ o.siap_pada|tglwaktu }})</strong>{% endif %}
+    </div>
+    {% endif %}
+
+    {% if x.akses.lihat_hasil %}
+    <div class="d-flex flex-wrap gap-3 mt-3">
+      {% if x.ada_gambar %}
+      <button type="button" class="p-0 border rounded overflow-hidden bg-dark" data-bs-toggle="modal" data-bs-target="#radGambar{{ o.id }}" aria-label="Perbesar gambar {{ o.pemeriksaan }}">
+        <img src="{{ url_for('static', filename=o.gambar) }}" alt="Gambar {{ o.pemeriksaan }}" style="width:132px;height:132px;object-fit:cover;display:block">
+      </button>
+      {% endif %}
+      <div class="flex-grow-1 small" style="min-width:240px">
+        <div class="rounded px-3 py-2" style="background:#E3F7F8;color:#0A464E">
+          <strong>Kesimpulan:</strong> {{ o.kesimpulan }}
+          <small class="d-block">Dokter radiologi: {{ o.radiolog }} · {{ o.waktu_hasil|tglwaktu }}</small>
+        </div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+          {% if x.ada_gambar %}<button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#radGambar{{ o.id }}">Lihat gambar</button>{% endif %}
+          <a class="btn btn-sm btn-outline-primary" href="{{ url_for('radiologi_cetak', id=o.id) }}">Cetak hasil</a>
+          {% if x.baru %}
+          <form method="post" action="{{ url_for('radiologi_dilihat', id=o.id) }}">{{ csrf() }}<button class="btn btn-sm btn-primary">Tandai sudah dilihat</button></form>
+          {% endif %}
+          <span class="text-muted">{% if x.dilihat %}Sudah dilihat: {% for nama, w in x.dilihat.items() %}{{ nama }} ({{ w }}){{ ', ' if not loop.last }}{% endfor %}{% else %}Belum dilihat dokter{% endif %}</span>
+        </div>
+        {% if o.sumber_gambar %}
+        <details class="mt-1"><summary class="text-muted">Sumber gambar</summary><span class="text-muted">{{ o.sumber_gambar }}</span></details>
+        {% endif %}
+      </div>
+    </div>
+    {% if x.ada_gambar %}
+    <div class="modal fade" id="radGambar{{ o.id }}" tabindex="-1" aria-label="Gambar {{ o.pemeriksaan }}" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-centered"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5">{{ o.pemeriksaan }} · {{ o.no_order }}</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button></div>
+        <div class="modal-body">
+          <img src="{{ url_for('static', filename=o.gambar) }}" alt="Gambar {{ o.pemeriksaan }}" class="w-100 rounded bg-dark" style="max-height:60vh;object-fit:contain">
+          <p class="mt-2 mb-1"><strong>Kesimpulan:</strong> {{ o.kesimpulan }}</p>
+          <p class="small text-muted mb-0">Dokter radiologi: {{ o.radiolog }} · {{ o.waktu_hasil|tglwaktu }}</p>
+        </div>
+      </div></div>
+    </div>
+    {% endif %}
+    {% elif o.tahap == 4 and not o.dibatalkan %}
+    <p class="small text-muted mt-2 mb-0">Hasil sudah keluar. Gambar dan kesimpulan hanya untuk tim yang merawat pasien.</p>
+    {% endif %}
+
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+      {% if x.bisa_batal %}
+      <form method="post" action="{{ url_for('radiologi_batal', id=o.id) }}" onsubmit="return confirm('Batalkan order ini?')">{{ csrf() }}<button class="btn btn-sm btn-outline-danger">Batalkan order</button></form>
+      {% endif %}
+      {% if not o.dibatalkan and o.tahap < 4 %}
+      <form method="post" action="{{ url_for('radiologi_demo', id=o.id) }}" class="ms-auto">{{ csrf() }}<button class="btn btn-link btn-sm text-muted">(demo) lanjutkan tahap</button></form>
+      {% endif %}
+    </div>
+  </article>
+  {% else %}
+  <p class="empty mb-0">Tidak ada pemeriksaan radiologi yang terkait dengan Anda untuk pasien ini.</p>
+  {% endfor %}
+</section>
+<script>
+// Jendela gambar dipindah ke <body> supaya tidak tertutup lapisan gelap (efek blur panel).
+document.querySelectorAll("#radiologi .modal").forEach(function (m) { document.body.appendChild(m); });
+(function () {
+  var jenis = document.getElementById("radJenis");
+  if (!jenis) return;
+  var info = document.getElementById("radPersiapan"), hamil = document.getElementById("radHamil");
+  function ubah() {
+    var o = jenis.options[jenis.selectedIndex];
+    var teks = o && o.dataset.persiapan ? "Persiapan pasien: " + o.dataset.persiapan : "";
+    if (o && o.dataset.kontras === "1") teks += " Memakai kontras: cek alergi kontras dan hasil kreatinin.";
+    info.textContent = teks;
+    if (hamil) hamil.hidden = !(o && o.dataset.sinar === "1");
+  }
+  jenis.addEventListener("change", ubah);
+  ubah();
+})();
+</script>
