@@ -111,7 +111,7 @@
 </section>
 {% endif %}
 
-{% if kamar and user.role != 'dokter' %}
+{% if kamar %}
 <section class="class-strip" aria-label="Ketersediaan per kelas kamar">
   <span class="class-strip-title">Kapasitas Kelas:</span>
   <div class="class-chips">
@@ -141,30 +141,32 @@
 <div class="row g-3 dash-grid">
   <div class="col-xl-8">
     {% if user.role == 'dokter' %}
-    <section class="panel dash-panel">
+    <section class="panel mb-3">
       <div class="panel-head">
         <div>
           <h2>Pasien Saya</h2>
-          <p class="panel-caption">Pasien rawat inap dengan DPJP {{ dokter_saya.nama if dokter_saya else user.nama }}</p>
+          <p class="panel-caption">Pasien rawat inap aktif dengan DPJP {{ dokter_saya.nama if dokter_saya else user.nama }}</p>
         </div>
         <a class="panel-link" href="{{ url_for('rawat_list', status='dirawat', dokter=dokter_saya.id) if dokter_saya else url_for('rawat_list') }}">Semua <span aria-hidden="true">→</span></a>
       </div>
-      <div class="recent-scroll">
+      <div class="row g-2">
         {% for r in pasien_saya %}
-        <a class="recent" href="{{ url_for('rawat_detail', id=r.id) }}">
-          <div class="recent-top">
-            <strong>{{ r.pasien.nama }}</strong>
-            <span class="recent-day">Hari {{ r.lama_rawat }}</span>
-          </div>
-          <span class="recent-bed">{{ r.bed_sekarang.label }} · {{ r.pasien.umur }} th · {{ r.pasien.penjamin }}</span>
-          <small>{{ r.diagnosa_awal }}{% if r.pasien.alergi and 'tidak ada' not in r.pasien.alergi|lower %} · <span class="alergi-tag">Alergi: {{ r.pasien.alergi }}</span>{% endif %}</small>
-        </a>
+        <div class="col-md-6">
+          <a class="recent h-100 mb-0" href="{{ url_for('rawat_detail', id=r.id) }}">
+            <div class="recent-top">
+              <strong>{{ r.pasien.nama }}</strong>
+              <span class="recent-day">Hari {{ r.lama_rawat }}</span>
+            </div>
+            <span class="recent-bed">{{ r.bed_sekarang.label }} · {{ r.pasien.umur }} th · {{ r.pasien.penjamin }}</span>
+            <small>{{ r.diagnosa_awal }}{% if r.pasien.alergi and 'tidak ada' not in r.pasien.alergi|lower %} · <span class="alergi-tag">Alergi: {{ r.pasien.alergi }}</span>{% endif %}</small>
+          </a>
+        </div>
         {% else %}
-        <p class="empty">Belum ada pasien rawat inap atas nama Anda. Gunakan "Terima Pasien" untuk admisi baru.</p>
+        <div class="col-12"><p class="empty py-2">Belum ada pasien rawat inap atas nama Anda. Klik bed tersedia di bawah untuk admisi baru.</p></div>
         {% endfor %}
       </div>
     </section>
-    {% else %}
+    {% endif %}
     <section class="panel dash-panel">
       <div class="panel-head">
         <div>
@@ -250,7 +252,6 @@
       </div>
       <p class="empty d-none" id="bedEmptyState">Tidak ada bed atau kamar yang cocok dengan filter.</p>
     </section>
-    {% endif %}
   </div>
 
   <div class="col-xl-4">

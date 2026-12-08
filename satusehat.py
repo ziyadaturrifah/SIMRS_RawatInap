@@ -648,3 +648,352 @@ def build_diagnostic_report(order_lab, patient_ihs_id, encounter_id,
         "resultsInterpreter": [refs["practitioner"]],
         "result": [{"reference": f"Observation/{observation_id}"}],
     }
+
+
+# --------------------------------------------------------------------------
+# Diagnosis (Condition), Alergi (AllergyIntolerance), Resume Medis (Composition)
+# --------------------------------------------------------------------------
+from html import escape as _html_escape
+
+
+def _get_val(obj, key, default=None):
+    if isinstance(obj, dict):
+        val = obj.get(key, default)
+    else:
+        val = getattr(obj, key, default)
+    return default if val is None else val
+
+
+def _fhir_datetime(value, fallback_now=False):
+    if isinstance(value, datetime):
+        return value.isoformat() if value.tzinfo else value.strftime("%Y-%m-%dT%H:%M:%S+07:00")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if fallback_now:
+        return datetime.now().strftime("%Y-%m-%dT%H:%M:%S+07:00")
+    raise ValueError("Waktu pencatatan resource SATUSEHAT tidak valid.")
+
+
+def build_condition(diagnosis, patient_id, encounter_id,
+                    practitioner_id=None, organization_id=None):
+    """Bentuk resource FHIR R4 Condition (diagnosis ICD-10 kunjungan) untuk SATUSEHAT."""
+    wajib = {
+        "IHS Number pasien": patient_id,
+        "ID Encounter": encounter_id,
+    }
+    kosong = [nama for nama, nilai in wajib.items() if not nilai]
+    if kosong:
+        raise ValueError("Referensi SATUSEHAT belum lengkap: " + ", ".join(kosong) + ".")
+
+    kode_icd = (_get_val(diagnosis, "kode_icd", "") or "").strip().upper()
+    if not kode_icd:
+        raise ValueError("Kode ICD-10 diagnosis wajib dipilih sebelum membentuk Condition.")
+    diagnosa_teks = (_get_val(diagnosis, "diagnosa", "") or "").strip()
+    nama_icd = (_get_val(diagnosis, "nama_icd", "") or diagnosa_teks or kode_icd).strip()
+    waktu = _get_val(diagnosis, "waktu")
+    record_id = _get_val(diagnosis, "id")
+    patient_name = (_get_val(diagnosis, "patient_name", "") or "").strip()
+    practitioner_name = (_get_val(diagnosis, "practitioner_name", "") or "").strip()
+
+    subject = {"reference": f"Patient/{patient_id}"}
+    if patient_name:
+        subject["display"] = patient_name
+
+    condition = {
+        "resourceType": "Condition",
+        "clinicalStatus": {
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/condition-clinical",
+                "code": "active",
+                "display": "Active",
+            }],
+        },
+        "category": [{
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/condition-category",
+                "code": "encounter-diagnosis",
+                "display": "Encounter Diagnosis",
+            }],
+        }],
+        "code": {
+            "coding": [{
+                "system": "http://hl7.org/fhir/sid/icd-10",
+                "code": kode_icd,
+                "display": nama_icd,
+            }],
+            "text": diagnosa_teks or nama_icd,
+        },
+        "subject": subject,
+        "encounter": {"reference": f"Encounter/{encounter_id}"},
+        "recordedDate": _fhir_datetime(waktu, fallback_now=True),
+    }
+    if organization_id and record_id:
+        condition["identifier"] = [{
+            "system": f"http://sys-ids.kemkes.go.id/condition/{organization_id}",
+            "value": f"cond-{record_id}",
+        }]
+    if practitioner_id:
+        recorder = {"reference": f"Practitioner/{practitioner_id}"}
+        if practitioner_name:
+            recorder["display"] = practitioner_name
+        condition["recorder"] = recorder
+    return condition
+
+
+def send_condition(condition, base_url, access_token, resource_id=None, timeout=20):
+    """Kirim (POST) atau perbarui (PUT) satu resource Condition ke endpoint SATUSEHAT."""
+    return send_resource(condition, base_url, access_token, resource_id=resource_id, timeout=timeout)
+
+
+_ALLERGY_CATEGORIES = {"food", "medication", "environment", "biologic"}
+_ALLERGY_SEVERITY_MAP = {
+    "ringan": ("low", "mild"),
+    "sedang": ("low", "moderate"),
+    "berat": ("high", "severe"),
+}
+
+
+def build_allergy(alergi, patient_id, practitioner_id, organization_id,
+                  encounter_id=None, simulation=False):
+    """Bentuk resource FHIR R4 AllergyIntolerance terstruktur (SNOMED CT / KFA)."""
+    wajib = {
+        "IHS Number pasien": patient_id,
+        "IHS Number praktisi": practitioner_id,
+        "ID Organization": organization_id,
+    }
+    kosong = [nama for nama, nilai in wajib.items() if not nilai]
+    if kosong:
+        raise ValueError("Referensi SATUSEHAT belum lengkap: " + ", ".join(kosong) + ".")
+
+    zat = (_get_val(alergi, "zat", "") or "").strip()
+    if not zat:
+        raise ValueError("Nama zat pemicu alergi wajib diisi.")
+    kategori = (_get_val(alergi, "kategori", "medication") or "").strip().lower()
+    if kategori not in _ALLERGY_CATEGORIES:
+        raise ValueError("Kategori alergi tidak valid (gunakan medication, food, atau environment).")
+    keparahan = (_get_val(alergi, "tingkat_keparahan", "sedang") or "").strip().lower()
+    if keparahan not in _ALLERGY_SEVERITY_MAP:
+        raise ValueError("Tingkat keparahan alergi tidak valid (gunakan ringan, sedang, atau berat).")
+
+    kode_zat = (_get_val(alergi, "kode_zat", "") or "").strip()
+    sistem_kode = (_get_val(alergi, "sistem_kode", "") or "http://snomed.info/sct").strip()
+    display_kode = (_get_val(alergi, "display_kode", "") or zat).strip()
+    alergi_id = _get_val(alergi, "id", 1)
+
+    if not kode_zat and not simulation:
+        raise ValueError("Kode SNOMED CT / KFA alergen wajib diisi untuk pengiriman SATUSEHAT.")
+    if kode_zat:
+        coding = {
+            "system": sistem_kode,
+            "code": kode_zat,
+            "display": display_kode,
+        }
+    else:
+        coding = {
+            "system": "urn:simrs:allergy-catalog",
+            "code": f"alergi-{alergi_id}",
+            "display": zat,
+        }
+
+    criticality, severity_code = _ALLERGY_SEVERITY_MAP[keparahan]
+    reaksi = (_get_val(alergi, "reaksi", "") or "").strip()
+    waktu = _get_val(alergi, "dicatat_pada")
+    patient_name = (_get_val(alergi, "patient_name", "") or "").strip()
+    practitioner_name = (_get_val(alergi, "practitioner_name", "") or "").strip()
+
+    patient_ref = {"reference": f"Patient/{patient_id}"}
+    if patient_name:
+        patient_ref["display"] = patient_name
+    recorder_ref = {"reference": f"Practitioner/{practitioner_id}"}
+    if practitioner_name:
+        recorder_ref["display"] = practitioner_name
+
+    resource = {
+        "resourceType": "AllergyIntolerance",
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/allergy/{organization_id}",
+            "use": "official",
+            "value": f"alergi-{alergi_id}",
+        }],
+        "clinicalStatus": {
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+                "code": "active",
+                "display": "Active",
+            }],
+        },
+        "verificationStatus": {
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+                "code": "confirmed",
+                "display": "Confirmed",
+            }],
+        },
+        "category": [kategori],
+        "criticality": criticality,
+        "code": {
+            "coding": [coding],
+            "text": f"{zat} ({reaksi})" if reaksi else zat,
+        },
+        "patient": patient_ref,
+        "recordedDate": _fhir_datetime(waktu, fallback_now=True),
+        "recorder": recorder_ref,
+    }
+    if encounter_id:
+        resource["encounter"] = {"reference": f"Encounter/{encounter_id}"}
+    if reaksi:
+        resource["reaction"] = [{
+            "manifestation": [{"text": reaksi}],
+            "severity": severity_code,
+        }]
+    return resource
+
+
+def send_allergy(allergy, base_url, access_token, resource_id=None, timeout=20):
+    """Kirim (POST) atau perbarui (PUT) satu resource AllergyIntolerance ke endpoint SATUSEHAT."""
+    return send_resource(allergy, base_url, access_token, resource_id=resource_id, timeout=timeout)
+
+
+def _xhtml_div(items):
+    if isinstance(items, str):
+        lines = [items.strip()] if items.strip() else []
+    else:
+        lines = [str(x).strip() for x in (items or []) if str(x).strip()]
+    if not lines:
+        return '<div xmlns="http://www.w3.org/1999/xhtml"><p>Tidak ada catatan.</p></div>'
+    if len(lines) == 1:
+        return f'<div xmlns="http://www.w3.org/1999/xhtml"><p>{_html_escape(lines[0])}</p></div>'
+    li = "".join(f"<li>{_html_escape(line)}</li>" for line in lines)
+    return f'<div xmlns="http://www.w3.org/1999/xhtml"><ul>{li}</ul></div>'
+
+
+def build_composition(data, patient_id, encounter_id, practitioner_id, organization_id):
+    """Bentuk resource FHIR R4 Composition (Resume Medis Rawat Inap / Discharge Summary, LOINC 18842-5)."""
+    wajib = {
+        "IHS Number pasien": patient_id,
+        "ID Encounter": encounter_id,
+        "IHS Number dokter DPJP": practitioner_id,
+        "ID Organization": organization_id,
+    }
+    kosong = [nama for nama, nilai in wajib.items() if not nilai]
+    if kosong:
+        raise ValueError("Referensi SATUSEHAT belum lengkap: " + ", ".join(kosong) + ".")
+
+    no_rawat = (_get_val(data, "no_rawat", "") or "").strip()
+    if not no_rawat:
+        raise ValueError("Nomor rawat inap wajib tersedia untuk membentuk Composition.")
+
+    raw_dx = _get_val(data, "diagnosis", []) or []
+    dx_texts, dx_entries = [], []
+    for item in raw_dx:
+        if isinstance(item, dict):
+            kode = (item.get("kode") or "").strip()
+            nama = (item.get("nama") or "").strip()
+            label = f"{kode} - {nama}" if kode and nama else (nama or kode)
+            if label:
+                dx_texts.append(label)
+            cid = (item.get("condition_id") or "").strip()
+            if cid and not cid.startswith("SIM-"):
+                dx_entries.append({"reference": f"Condition/{cid}", "display": label})
+        elif str(item).strip():
+            dx_texts.append(str(item).strip())
+    if not dx_texts:
+        raise ValueError("Resume medis wajib memuat minimal satu diagnosis.")
+
+    tindakan = _get_val(data, "tindakan", []) or []
+    ringkasan = (_get_val(data, "ringkasan_pulang", "") or "").strip()
+    cara_pulang = (_get_val(data, "cara_pulang", "") or "").strip()
+    ringkasan_items = []
+    if cara_pulang:
+        ringkasan_items.append(f"Cara keluar: {cara_pulang}")
+    if ringkasan:
+        ringkasan_items.append(ringkasan)
+
+    raw_obat = _get_val(data, "obat_pulang", []) or []
+    obat_texts, obat_entries = [], []
+    for item in raw_obat:
+        if isinstance(item, dict):
+            teks = (item.get("teks") or "").strip()
+            if teks:
+                obat_texts.append(teks)
+            mreq_id = (item.get("medication_request_id") or "").strip()
+            if mreq_id and not mreq_id.startswith("SIM-"):
+                obat_entries.append({"reference": f"MedicationRequest/{mreq_id}", "display": teks})
+        elif str(item).strip():
+            obat_texts.append(str(item).strip())
+
+    patient_name = (_get_val(data, "patient_name", "") or "").strip()
+    practitioner_name = (_get_val(data, "practitioner_name", "") or "").strip()
+    waktu = _get_val(data, "waktu")
+
+    subject = {"reference": f"Patient/{patient_id}"}
+    if patient_name:
+        subject["display"] = patient_name
+    author = {"reference": f"Practitioner/{practitioner_id}"}
+    if practitioner_name:
+        author["display"] = practitioner_name
+
+    sec_dx = {
+        "title": "Diagnosis Pulang",
+        "code": {"coding": [{"system": "http://loinc.org", "code": "11535-2", "display": "Hospital discharge DX"}]},
+        "text": {"status": "additional", "div": _xhtml_div(dx_texts)},
+    }
+    if dx_entries:
+        sec_dx["entry"] = dx_entries
+
+    sec_proc = {
+        "title": "Tindakan dan Prosedur Medis",
+        "code": {"coding": [{"system": "http://loinc.org", "code": "47519-4", "display": "History of Procedures Document"}]},
+        "text": {"status": "additional", "div": _xhtml_div(tindakan)},
+    }
+
+    sec_summary = {
+        "title": "Ringkasan Pulang dan Instruksi Tindak Lanjut",
+        "code": {"coding": [{"system": "http://loinc.org", "code": "8653-8", "display": "Hospital Discharge instructions"}]},
+        "text": {"status": "additional", "div": _xhtml_div(ringkasan_items)},
+    }
+
+    sec_meds = {
+        "title": "Obat Selama Rawat dan Obat Pulang",
+        "code": {"coding": [{"system": "http://loinc.org", "code": "10183-2", "display": "Hospital discharge medications"}]},
+        "text": {"status": "additional", "div": _xhtml_div(obat_texts)},
+    }
+    if obat_entries:
+        sec_meds["entry"] = obat_entries
+
+    judul = f"Resume Medis Rawat Inap - {patient_name}" if patient_name else "Resume Medis Rawat Inap"
+    return {
+        "resourceType": "Composition",
+        "identifier": {
+            "system": f"http://sys-ids.kemkes.go.id/composition/{organization_id}",
+            "value": f"resume-{no_rawat}",
+        },
+        "status": "final",
+        "type": {
+            "coding": [{
+                "system": "http://loinc.org",
+                "code": "18842-5",
+                "display": "Discharge summary",
+            }],
+        },
+        "category": [{
+            "coding": [{
+                "system": "http://loinc.org",
+                "code": "LP173421-1",
+                "display": "Report",
+            }],
+        }],
+        "subject": subject,
+        "encounter": {"reference": f"Encounter/{encounter_id}"},
+        "date": _fhir_datetime(waktu, fallback_now=True),
+        "author": [author],
+        "title": judul,
+        "custodian": {"reference": f"Organization/{organization_id}"},
+        "section": [sec_dx, sec_proc, sec_summary, sec_meds],
+    }
+
+
+def send_composition(composition, base_url, access_token, resource_id=None, timeout=20):
+    """Kirim (POST) atau perbarui (PUT) satu resource Composition ke endpoint SATUSEHAT."""
+    return send_resource(composition, base_url, access_token, resource_id=resource_id, timeout=timeout)
+

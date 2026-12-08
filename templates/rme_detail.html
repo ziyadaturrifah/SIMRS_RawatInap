@@ -7,17 +7,42 @@
 <div class="head-actions">
   <button class="btn btn-outline-secondary" onclick="window.print()">Cetak</button>
   {% if boleh_ubah %}<a class="btn btn-primary" href="{{ url_for('rme_ubah', id=r.id) }}">Ubah catatan</a>{% endif %}
+  {% if bisa('tulis_rme') and r.kode_icd %}
+  <form method="post" action="{{ url_for('rme_kirim_diagnosis', id=r.id) }}">{{ csrf() }}
+    <button class="btn btn-outline-primary">{{ 'Catat Condition (simulasi)' if mode_simulasi else 'Kirim Diagnosis (Condition)' }}</button>
+  </form>
+  {% endif %}
   {% if boleh_ubah %}<form method="post" action="{{ url_for('rme_kirim_satusehat', id=r.id) }}">{{ csrf() }}
-    <button class="btn btn-outline-primary" {% if not satusehat_configured %}disabled title="Konfigurasi SATUSEHAT belum lengkap"{% endif %}>Kirim SATUSEHAT</button></form>{% endif %}
+    <button class="btn btn-outline-primary" {% if not satusehat_configured %}disabled title="Konfigurasi SATUSEHAT belum lengkap"{% endif %}>Kirim Tanda Vital (Observation)</button></form>{% endif %}
 </div>
 {% endblock %}
 {% block content %}
-{% if r.pasien.alergi %}<div class="alert alert-warning">Alergi: {{ r.pasien.alergi }}</div>{% endif %}
+{% if r.pasien.alergi_items %}
+<div class="alert alert-warning">
+  <strong>Alergi pasien:</strong>
+  {% for a in r.pasien.alergi_items %}
+    <span class="badge text-bg-light border me-1">{{ a.zat }}{% if a.reaksi %}: {{ a.reaksi }}{% endif %} ({{ a.label_keparahan }})</span>
+  {% endfor %}
+</div>
+{% elif r.pasien.alergi %}
+<div class="alert alert-warning">Alergi: {{ r.pasien.alergi }}</div>
+{% endif %}
+
 <section class="panel mb-4">
   <h2>Status pengiriman SATUSEHAT</h2>
-  <p class="mb-1"><strong>{{ r.satusehat_status or 'belum dikirim' }}</strong>{% if r.satusehat_dikirim_pada %} · {{ r.satusehat_dikirim_pada|tglwaktu }}{% endif %}</p>
-  {% if r.satusehat_response %}<p class="text-muted mb-0">{{ r.satusehat_response }}</p>{% endif %}
+  <div class="row g-3">
+    <div class="col-md-6">
+      <p class="mb-1"><strong>Diagnosis (Condition ICD-10):</strong> {{ r.satusehat_condition_status or 'belum dikirim' }}{% if r.satusehat_condition_dikirim_pada %} · {{ r.satusehat_condition_dikirim_pada|tglwaktu }}{% endif %}</p>
+      {% if r.satusehat_condition_id %}<p class="small mb-1">ID Condition: <code>{{ r.satusehat_condition_id }}</code></p>{% endif %}
+      {% if r.satusehat_condition_response %}<p class="small text-muted mb-0">{{ r.satusehat_condition_response }}</p>{% endif %}
+    </div>
+    <div class="col-md-6">
+      <p class="mb-1"><strong>Pemeriksaan Fisik (Observation):</strong> {{ r.satusehat_status or 'belum dikirim' }}{% if r.satusehat_dikirim_pada %} · {{ r.satusehat_dikirim_pada|tglwaktu }}{% endif %}</p>
+      {% if r.satusehat_response %}<p class="small text-muted mb-0">{{ r.satusehat_response }}</p>{% endif %}
+    </div>
+  </div>
 </section>
+
 <div class="row g-4">
   <div class="col-lg-4">
     <section class="panel">
@@ -44,7 +69,12 @@
     <section class="panel soap">
       <h2>Subjective</h2><p>{{ r.keluhan or '-' }}</p>
       <h2>Objective</h2><p>{{ r.pemeriksaan or '-' }}</p>
-      <h2>Assessment</h2><p>{% if r.kode_icd %}<span class="chip">{{ r.kode_icd }}</span> {% endif %}<strong>{{ r.diagnosa }}</strong></p>
+      <h2>Assessment</h2>
+      <p>
+        {% if r.kode_icd %}<span class="chip">{{ r.kode_icd }}</span> {% endif %}
+        <strong>{{ r.diagnosa }}</strong>
+        {% if icd_obj and icd_obj.nama != r.diagnosa %}<small class="d-block text-muted mt-1">Referensi ICD-10: {{ icd_obj.nama }}</small>{% endif %}
+      </p>
       <h2>Plan</h2>
       <p><em>Rencana:</em> {{ r.rencana or '-' }}</p>
       <p><em>Tindakan:</em> {{ r.tindakan or '-' }}</p>
