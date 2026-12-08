@@ -25,6 +25,8 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
+from bidang import KONDISI_LAINNYA, KONDISI_PER_BIDANG, bidang_kondisi, bidang_sesuai, gabung_diagnosa
+from data_dummy import PASIEN_DUMMY
 from satusehat import (build_encounter, build_observations, get_access_token, satusehat_config,
                        send_observation, send_resource)
 
@@ -622,6 +624,21 @@ def pasien_ubah(id):
     return render_template("pasien_form.html", pasien=p, form=form)
 
 
+@app.route("/pasien/<int:id>/ihs-simulasi", methods=["POST"])
+@izin_wajib("ubah_pasien")
+def pasien_ihs_simulasi(id):
+    """Meniru pencarian IHS Number pasien di SATUSEHAT. Nomor dibuat dari data pasien di database sendiri."""
+    p = db.get_or_404(Pasien, id)
+    if p.satusehat_ihs_id:
+        flash(f"{p.nama} sudah punya IHS Number: {p.satusehat_ihs_id}.", "warning")
+    else:
+        p.satusehat_ihs_id = f"SIM-PS-{p.id:04d}"
+        db.session.commit()
+        flash(f"\u2713 IHS Number {p.nama} ditemukan di SATUSEHAT (simulasi): {p.satusehat_ihs_id}. "
+              "Nomor ini dipakai untuk mencatat kunjungan rawat inap pasien ini.", "success")
+    return redirect(url_for("pasien_ubah", id=p.id))
+
+
 @app.route("/pasien/<int:id>/hapus", methods=["POST"])
 @admin_required
 def pasien_hapus(id):
@@ -716,6 +733,21 @@ def kamar_ubah(id):
                                      satusehat_location_id=k.satusehat_location_id or ""))
 
 
+@app.route("/kamar/<int:id>/location-simulasi", methods=["POST"])
+@admin_required
+def kamar_location_simulasi(id):
+    """Meniru pendaftaran kamar ke SATUSEHAT. ID dibuat dari data kamar di database sendiri."""
+    k = db.get_or_404(Kamar, id)
+    if k.satusehat_location_id:
+        flash(f"Kamar {k.nama} sudah punya ID Location: {k.satusehat_location_id}.", "warning")
+    else:
+        k.satusehat_location_id = f"SIM-LOC-{k.id:04d}"
+        db.session.commit()
+        flash(f"\u2713 Kamar {k.nama} sudah terdaftar di SATUSEHAT (simulasi). "
+              f"ID Location: {k.satusehat_location_id}.", "success")
+    return redirect(url_for("kamar_list"))
+
+
 @app.route("/kamar/<int:id>/tambah-bed", methods=["POST"])
 @admin_required
 def bed_tambah(id):
@@ -773,6 +805,21 @@ def dokter_ihs(id):
     d.satusehat_ihs_id = request.form.get("satusehat_ihs_id", "").strip()[:64] or None
     db.session.commit()
     flash(f"IHS Number {d.nama} disimpan.", "success")
+    return redirect(url_for("dokter_list", q=request.args.get("q", "")))
+
+
+@app.route("/dokter/<int:id>/ihs-simulasi", methods=["POST"])
+@izin_wajib("kelola_master")
+def dokter_ihs_simulasi(id):
+    """Meniru pencarian IHS Number di SATUSEHAT. Nomor dibuat dari data dokter di database sendiri."""
+    d = db.get_or_404(Dokter, id)
+    if d.satusehat_ihs_id:
+        flash(f"{d.nama} sudah punya IHS Number: {d.satusehat_ihs_id}.", "warning")
+    else:
+        d.satusehat_ihs_id = f"SIM-DR-{d.id:04d}"
+        db.session.commit()
+        flash(f"\u2713 IHS Number {d.nama} ditemukan di SATUSEHAT (simulasi): {d.satusehat_ihs_id}. "
+              "Nomor ini dipakai untuk mencatat kunjungan pasien yang ditangani dokter ini.", "success")
     return redirect(url_for("dokter_list", q=request.args.get("q", "")))
 
 
@@ -834,7 +881,9 @@ def rawat_baru():
         dokter = db.session.get(Dokter, f.get("dokter_id", type=int)) if f.get("dokter_id") else None
         bed = db.session.get(Bed, f.get("bed_id", type=int)) if f.get("bed_id") else None
         masuk = parse_dt(f.get("tgl_masuk"))
-        diagnosa = f.get("diagnosa_awal", "").strip()
+        kondisi = f.get("kondisi", "").strip()
+        catatan = f.get("catatan", "").strip()
+        diagnosa = gabung_diagnosa(kondisi, catatan)
         if not pasien:
             errors.append("Pilih pasien. Pasien yang sedang dirawat tidak bisa diterima lagi.")
         if not dokter:
@@ -845,8 +894,10 @@ def rawat_baru():
             errors.append("Tanggal dan jam masuk tidak valid.")
         elif masuk > datetime.now() + timedelta(minutes=5):
             errors.append("Waktu masuk tidak boleh di masa depan.")
-        if not diagnosa:
-            errors.append("Diagnosa awal wajib diisi.")
+        if not bidang_kondisi(kondisi):
+            errors.append("Pilih kondisi atau gejala utama pasien.")
+        elif kondisi == KONDISI_LAINNYA and not catatan:
+            errors.append("Kondisi \"Lainnya\" dipilih: tuliskan kondisi pasien di catatan tambahan.")
         if not errors:
             tarif = bed.kamar.tarif
             r = RawatInap(no_rawat=buat_no_rawat(), pasien=pasien, dokter=dokter,
@@ -855,6 +906,11 @@ def rawat_baru():
             db.session.add(r)
             db.session.commit()
             flash(f"{pasien.nama} diterima di {bed.label}.", "success")
+            sesuai = bidang_sesuai(kondisi, pasien.umur)
+            if kondisi != KONDISI_LAINNYA and dokter.spesialis not in sesuai:
+                flash(f"Catatan: kondisi \"{kondisi}\" sesuai bidang {', '.join(sesuai)}, "
+                      f"sedangkan {dokter.nama} adalah dokter {dokter.spesialis}. "
+                      "Pastikan pilihan dokter penanggung jawab ini memang disengaja.", "warning")
             sinkron_encounter(r)
             return redirect(url_for("rawat_detail", id=r.id))
         for e in errors:
@@ -865,7 +921,8 @@ def rawat_baru():
                     bed_id=request.args.get("bed_id", ""),
                     tgl_masuk=dt_input(datetime.now()))
     return render_template("rawat_form.html", form=form, pasien_opts=pasien_opts,
-                           dokter_opts=dokter_opts, kamar_opts=kamar_tersedia())
+                           dokter_opts=dokter_opts, kamar_opts=kamar_tersedia(),
+                           kondisi_per_bidang=KONDISI_PER_BIDANG)
 
 
 @app.route("/rawat-inap/<int:id>")
@@ -1422,6 +1479,19 @@ def sinkron_akun():
         db.session.commit()
 
 
+def tambah_pasien_dummy():
+    """Tambahkan pasien contoh sekali saja, juga ke database lama. No. RM mengikuti urutan biasa."""
+    nama0, _, lahir0 = PASIEN_DUMMY[0][:3]
+    if Pasien.query.filter_by(nama=nama0, tgl_lahir=date(*lahir0)).first():
+        return
+    for i, (nama, jk, lahir, alamat, gol, pj, alergi, riwayat) in enumerate(PASIEN_DUMMY, 1):
+        db.session.add(Pasien(no_rm=buat_no_rm(), nama=nama, jenis_kelamin=jk, tgl_lahir=date(*lahir),
+                              alamat=alamat, telepon=f"08133300{i:02d}", gol_darah=gol, penjamin=pj,
+                              alergi=alergi, riwayat_penyakit=riwayat))
+        db.session.flush()
+    db.session.commit()
+
+
 def seed():
     if User.query.first():
         sinkron_akun()
@@ -1732,6 +1802,7 @@ with app.app_context():
                 if name not in existing:
                     connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
     seed()
+    tambah_pasien_dummy()
 
 if __name__ == "__main__":
     app.run(

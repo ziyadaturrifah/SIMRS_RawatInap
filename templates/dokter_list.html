@@ -22,7 +22,9 @@
               <form method="post" action="{{ url_for('dokter_ihs', id=d.id, q=q) }}" class="d-flex gap-2">{{ csrf() }}
                 <input class="form-control form-control-sm" name="satusehat_ihs_id" value="{{ d.satusehat_ihs_id or '' }}" maxlength="64" placeholder="Belum diisi" aria-label="IHS Number {{ d.nama }}" autocomplete="off">
                 <button class="btn btn-outline-secondary btn-sm">Simpan</button>
+                {% if not d.satusehat_ihs_id %}<button class="btn btn-primary btn-sm text-nowrap" formaction="{{ url_for('dokter_ihs_simulasi', id=d.id, q=q) }}">Cari di SATUSEHAT (simulasi)</button>{% endif %}
               </form>
+              {% if (d.satusehat_ihs_id or '').startswith('SIM-') %}<span class="badge text-bg-light border mt-1">Simulasi</span>{% endif %}
             </td>{% endif %}
             {% if user.role == 'admin' %}<td class="text-end">
               {% if not d.rawat %}<form method="post" action="{{ url_for('dokter_hapus', id=d.id) }}" class="d-inline" onsubmit="return confirm('Hapus dokter ini?')">{{ csrf() }}<button class="linkbtn">Hapus</button></form>{% endif %}
