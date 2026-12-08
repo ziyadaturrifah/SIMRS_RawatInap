@@ -37,6 +37,50 @@
         <dt>{{ 'Total biaya kamar' if r.status == 'pulang' else 'Biaya kamar sementara' }}</dt><dd class="money">{{ r.biaya_kamar|rupiah }}</dd>
       </dl>
     </section>
+    <section class="panel" id="panelKunjungan">
+      <h2>Kunjungan SATUSEHAT</h2>
+      {% set st = r.satusehat_status or 'belum dikirim' %}
+      <p class="mb-1">
+        {% if st == 'terkirim' %}<span class="text-success fw-semibold">&#10003; {{ 'Tercatat' if mode_simulasi else 'Tercatat di SATUSEHAT' }}</span> &middot; pasien sedang dirawat
+        {% elif st == 'selesai' %}<span class="text-success fw-semibold">&#10003; Kunjungan selesai</span> &middot; ditutup saat pasien pulang
+        {% elif st == 'gagal' %}<span class="text-danger fw-semibold">&#10007; Gagal dikirim</span>
+        {% else %}<span class="text-muted fw-semibold">Belum dikirim</span>{% endif %}
+        {% if mode_simulasi %}<span class="badge text-bg-light border ms-1">Simulasi</span>{% endif %}
+        {% if r.satusehat_dikirim_pada %}<small class="text-muted"> &middot; {{ r.satusehat_dikirim_pada|tglwaktu }}</small>{% endif %}
+      </p>
+      {% if r.satusehat_encounter_id %}<p class="small mb-1">ID Encounter: <code>{{ r.satusehat_encounter_id }}</code></p>{% endif %}
+      {% if r.satusehat_response %}<p class="small text-muted mb-2">{{ r.satusehat_response }}</p>{% endif %}
+      <p class="small text-muted mb-2">Kunjungan dikirim otomatis saat pasien diterima, diperbarui saat pindah kamar, dan ditutup saat pasien pulang.</p>
+      {% set kurang = syarat_ss|rejectattr(2)|list %}
+      {% if kurang or st in ('gagal', 'belum dikirim') %}
+      <p class="fw-semibold small mb-1 mt-3">Syarat pengiriman</p>
+      <ul class="list-unstyled small mb-3">
+        {% for sudah, belum, ok, tautan in syarat_ss %}
+        <li class="mb-1">{% if ok %}<span class="text-success">&#10003;</span> {{ sudah }}{% else %}<span class="text-danger">&#10007;</span> {{ belum }}{% if tautan %}. <a href="{{ tautan }}">Lengkapi</a>{% endif %}{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if bisa('kirim_kunjungan') and st != 'selesai' %}
+      <form method="post" action="{{ url_for('rawat_kirim_satusehat', id=r.id) }}">{{ csrf() }}
+        <button class="btn btn-outline-primary btn-sm" {{ 'disabled' if kurang }}>{% if mode_simulasi %}{{ 'Catat kunjungan (simulasi)' if not r.satusehat_encounter_id else 'Perbarui kunjungan (simulasi)' }}{% else %}{{ 'Kirim ke SATUSEHAT' if not r.satusehat_encounter_id else 'Kirim ulang ke SATUSEHAT' }}{% endif %}</button>
+      </form>
+      {% endif %}
+      <details class="mt-3">
+        <summary class="small fw-semibold">Lihat nomor dan kode yang ditambahkan untuk SATUSEHAT</summary>
+        {% if pratinjau_ss[0] %}
+        <p class="small text-muted mt-2 mb-1">Nama pasien, dokter, kamar, dan waktu sama dengan kotak Ringkasan di atas. Di sini hanya ditampilkan nomor dan kode yang diterjemahkan sistem untuk SATUSEHAT.</p>
+        <table class="table table-sm small mt-2 mb-2">
+          <tbody>
+          {% for label, isi in pratinjau_ss[2] %}<tr><th class="fw-semibold text-muted" style="width:38%">{{ label }}</th><td>{{ isi }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        <details>
+          <summary class="small text-muted">Lihat format teknis (FHIR) untuk SATUSEHAT</summary>
+          <pre class="small mt-2 mb-0" style="max-height:360px;overflow:auto;background:#f4f7fb;border-radius:10px;padding:12px">{{ pratinjau_ss[0] }}</pre>
+        </details>
+        {% else %}<p class="small text-danger mt-2 mb-0">{{ pratinjau_ss[1] }}</p>{% endif %}
+      </details>
+    </section>
     <section class="panel p-0 table-wrap">
       <div class="panel-head p-3 pb-0"><h2>Riwayat kamar</h2></div>
       <table class="table mb-0">

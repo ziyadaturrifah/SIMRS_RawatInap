@@ -167,3 +167,176 @@ def satusehat_config():
         "api_url": os.environ.get("SATUSEHAT_FHIR_URL", f"{api_host}/fhir-r4/v1"),
         "auth_url": os.environ.get("SATUSEHAT_AUTH_URL", f"{auth_host}/oauth2/v1"),
     }
+
+# --------------------------------------------------------------------------
+# Encounter rawat inap (tahap Pendaftaran Kunjungan dan Pemulangan)
+# --------------------------------------------------------------------------
+# Kode di bawah diambil dari panduan rawat inap SATUSEHAT dan halaman resource Encounter.
+# Sebelum dipakai dengan akun sandbox sungguhan, cocokkan lagi dengan dokumentasi terbaru:
+# terutama kode kelas 3/VIP/VVIP dan sistem kode serviceClass.
+ENCOUNTER_STATUS_MASUK = "in-progress"      # pasien sudah menempati kamar
+ENCOUNTER_STATUS_PULANG = "finished"
+ENCOUNTER_CLASS = {
+    "system": "http://terminology.hl7.org/CodeSystem/v3-ActCode",
+    "code": "IMP",
+    "display": "inpatient encounter",
+}
+SERVICE_CLASS_URL = "https://fhir.kemkes.go.id/r4/StructureDefinition/ServiceClass"
+SERVICE_CLASS_SYSTEM = "http://terminology.kemkes.go.id/CodeSystem/locationServiceClass-Inpatient"
+UPGRADE_CLASS_SYSTEM = "http://terminology.kemkes.go.id/CodeSystem/locationUpgradeClass"
+KELAS_SATUSEHAT = {             # kelas kamar di SIMRS -> (kode, display)
+    "Kelas 1": ("1", "Kelas 1"),
+    "Kelas 2": ("2", "Kelas 2"),
+    "Kelas 3": ("3", "Kelas 3"),
+    "VIP": ("vip", "Kelas VIP"),
+    "VVIP": ("vvip", "Kelas VVIP"),
+}
+URUTAN_KELAS_SATUSEHAT = ["Kelas 3", "Kelas 2", "Kelas 1", "VIP", "VVIP"]   # rendah -> tinggi
+UPGRADE_CLASS = {
+    "kelas-tetap": "Kelas Tetap Perawatan",
+    "naik-kelas": "Kenaikan Kelas Perawatan",
+    "titip-rawat": "Titip Kelas Perawatan",
+}
+HL7_DISCHARGE = "http://terminology.hl7.org/CodeSystem/discharge-disposition"
+KEMKES_DISCHARGE = "http://terminology.kemkes.go.id/CodeSystem/discharge-disposition"
+
+
+def indikator_kelas(kelas_sebelumnya, kelas_sekarang):
+    """Kode perubahan kelas saat pasien pindah kamar.
+
+    Lokasi pertama dan kelas yang sama -> kelas-tetap. Pindah ke kelas lebih tinggi -> naik-kelas.
+    Pindah ke kelas lebih rendah dianggap titip-rawat (misalnya kamar kelasnya penuh).
+    """
+    if not kelas_sebelumnya or kelas_sebelumnya == kelas_sekarang:
+        return "kelas-tetap"
+    urutan = URUTAN_KELAS_SATUSEHAT
+    if kelas_sebelumnya in urutan and kelas_sekarang in urutan:
+        if urutan.index(kelas_sekarang) > urutan.index(kelas_sebelumnya):
+            return "naik-kelas"
+    return "titip-rawat"
+
+
+def cara_keluar(cara_pulang, lama_jam):
+    """Petakan pilihan cara pulang SIMRS ke Encounter.hospitalization.dischargeDisposition."""
+    peta = {
+        "Sembuh": (HL7_DISCHARGE, "home", "Home"),
+        "Membaik": (HL7_DISCHARGE, "home", "Home"),
+        "Pulang atas permintaan sendiri": (HL7_DISCHARGE, "aadvice", "Left against advice"),
+        "Dirujuk": (HL7_DISCHARGE, "other-hcf", "Other healthcare facility"),
+    }
+    if cara_pulang == "Meninggal":
+        sistem, kode, tampil = ((KEMKES_DISCHARGE, "exp-lt48h", "Meninggal < 48 jam") if lama_jam < 48
+                                else (KEMKES_DISCHARGE, "exp-gt48h", "Meninggal > 48 jam"))
+    elif cara_pulang in peta:
+        sistem, kode, tampil = peta[cara_pulang]
+    else:
+        return {"coding": [{"system": HL7_DISCHARGE, "code": "oth", "display": "Other"}],
+                "text": cara_pulang or "Lainnya"}
+    return {"coding": [{"system": sistem, "code": kode, "display": tampil}], "text": cara_pulang}
+
+
+def build_encounter(data, organization_id):
+    """Bentuk Encounter rawat inap dari data SIMRS yang sudah disiapkan app.py.
+
+    data berisi: no_rawat, patient_id, patient_name, practitioner_id, practitioner_name,
+    mulai (UTC, ISO 8601), selesai (UTC atau None), cara_pulang, lama_jam, dan
+    lokasi = daftar {location_id, nama, kelas, mulai, selesai}, urut dari kamar pertama.
+    Bila selesai terisi, Encounter dianggap ditutup (pasien pulang).
+    """
+    wajib = {
+        "IHS Number pasien": data.get("patient_id"),
+        "IHS Number dokter DPJP": data.get("practitioner_id"),
+        "ID Organization rumah sakit": organization_id,
+    }
+    kosong = [nama for nama, nilai in wajib.items() if not nilai]
+    kosong += [f"ID Location kamar {lok['nama']}" for lok in data["lokasi"] if not lok.get("location_id")]
+    if kosong:
+        raise ValueError("Data SATUSEHAT belum lengkap: " + ", ".join(dict.fromkeys(kosong)) + ".")
+    if not data["lokasi"]:
+        raise ValueError("Rawat inap ini belum punya riwayat kamar.")
+
+    pulang = bool(data.get("selesai"))
+    status = ENCOUNTER_STATUS_PULANG if pulang else ENCOUNTER_STATUS_MASUK
+
+    lokasi, kelas_lalu = [], None
+    for lok in data["lokasi"]:
+        kode_kelas, tampil_kelas = KELAS_SATUSEHAT.get(lok["kelas"], (lok["kelas"].lower(), lok["kelas"]))
+        upgrade = indikator_kelas(kelas_lalu, lok["kelas"])
+        periode = {"start": lok["mulai"]}
+        if lok.get("selesai"):
+            periode["end"] = lok["selesai"]
+        lokasi.append({
+            "location": {"reference": f"Location/{lok['location_id']}", "display": lok["nama"]},
+            "period": periode,
+            "extension": [{
+                "url": SERVICE_CLASS_URL,
+                "extension": [
+                    {"url": "value", "valueCodeableConcept": {"coding": [{
+                        "system": SERVICE_CLASS_SYSTEM, "code": kode_kelas, "display": tampil_kelas}]}},
+                    {"url": "upgradeClassIndicator", "valueCodeableConcept": {"coding": [{
+                        "system": UPGRADE_CLASS_SYSTEM, "code": upgrade, "display": UPGRADE_CLASS[upgrade]}]}},
+                ],
+            }],
+        })
+        kelas_lalu = lok["kelas"]
+
+    periode = {"start": data["mulai"]}
+    if pulang:
+        periode["end"] = data["selesai"]
+    riwayat_status = [{"status": ENCOUNTER_STATUS_MASUK,
+                       "period": dict(periode, **({"end": data["selesai"]} if pulang else {}))}]
+    if pulang:
+        riwayat_status.append({"status": ENCOUNTER_STATUS_PULANG,
+                               "period": {"start": data["selesai"], "end": data["selesai"]}})
+
+    encounter = {
+        "resourceType": "Encounter",
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/encounter/{organization_id}",
+            "value": data["no_rawat"],
+        }],
+        "status": status,
+        "class": ENCOUNTER_CLASS,
+        "subject": {"reference": f"Patient/{data['patient_id']}", "display": data.get("patient_name", "")},
+        "participant": [{
+            "type": [{"coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/v3-ParticipationType",
+                "code": "ATND", "display": "attender",
+            }]}],
+            "individual": {"reference": f"Practitioner/{data['practitioner_id']}",
+                           "display": data.get("practitioner_name", "")},
+            "period": dict(periode),
+        }],
+        "period": periode,
+        "location": lokasi,
+        "statusHistory": riwayat_status,
+        "serviceProvider": {"reference": f"Organization/{organization_id}"},
+    }
+    if pulang:
+        encounter["hospitalization"] = {
+            "dischargeDisposition": cara_keluar(data.get("cara_pulang"), data.get("lama_jam", 0)),
+        }
+    return encounter
+
+
+def send_resource(resource, base_url, access_token, resource_id=None, timeout=20):
+    """Buat (POST) atau perbarui (PUT) satu resource FHIR apa pun, misalnya Encounter."""
+    resource = dict(resource)
+    if resource_id:
+        resource["id"] = resource_id
+    suffix = f"/{resource_id}" if resource_id else ""
+    url = f"{base_url.rstrip('/')}/{resource['resourceType']}{suffix}"
+    request = Request(url, data=json.dumps(resource).encode("utf-8"),
+                      method="PUT" if resource_id else "POST", headers={
+                          "Authorization": f"Bearer {access_token}",
+                          "Content-Type": "application/fhir+json",
+                          "Accept": "application/fhir+json",
+                      })
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        return exc.code, {"error": body[:2000]}
+    except (URLError, TimeoutError) as exc:
+        return None, {"error": str(getattr(exc, "reason", exc))}
