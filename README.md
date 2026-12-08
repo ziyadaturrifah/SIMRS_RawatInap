@@ -71,7 +71,10 @@ Tampilan dan hak akses tiap peran berbeda (dicek di server, bukan hanya disembun
 | Catatan harian / tanda vital       | -     | ya     | ya      |
 | Pindah kamar                       | ya    | -      | ya      |
 | Pulangkan pasien                   | -     | ya     | -       |
+| Order laboratorium                 | -     | ya     | -       |
+| Isi hasil laboratorium             | ya    | -      | ya      |
 | Tulis, ubah, kirim RME SATUSEHAT   | -     | ya     | -       |
+| Kirim order/hasil lab SATUSEHAT    | ya    | ya     | -       |
 | Hapus pasien / catatan RME         | ya    | -      | -       |
 
 Dashboard juga berbeda: admin melihat ringkasan data master, dokter melihat "Pasien Saya" (pasien dengan DPJP
@@ -84,8 +87,8 @@ yang belum dicatat hari ini.
 |---|---|
 | Front-end | Dashboard peta bed, tampilan responsif (desktop dan HP), validasi form, pesan kesalahan jelas |
 | Menu pencarian | Pasien, rawat inap, kamar, dokter, dan **rekam medis** (nama, no. RM, diagnosa, kode ICD-10, keluhan, obat) |
-| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, biaya otomatis, RME per pasien |
-| Integrasi database | 9 tabel MySQL berelasi lewat SQLAlchemy |
+| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, biaya otomatis, RME per pasien, order dan hasil laboratorium |
+| Integrasi database | 11 tabel MySQL berelasi lewat SQLAlchemy |
 | Kompleksitas dan kelengkapan | Login berperan, CSRF, paginasi, riwayat pindah kamar, BOR, RME format SOAP dengan ICD-10 |
 
 ### Rekam medis elektronik (RME)
@@ -106,6 +109,12 @@ yang belum dicatat hari ini.
    ```
 - Untuk endpoint khusus, aplikasi juga menerima `SATUSEHAT_FHIR_URL` dan `SATUSEHAT_AUTH_URL`. Jangan simpan kredensial di repository atau gunakan data pasien nyata pada sandbox/demo.
 - Status dan ID resource tersimpan. Jika nilai RME berubah, pengiriman berikutnya memperbarui resource yang sama; pengiriman parsial dapat dilanjutkan.
+
+### Laboratorium
+- Dokter membuat order dari detail rawat inap; perawat atau admin memasukkan hasil numerik. Nilai di luar rentang rujukan katalog ditandai.
+- Katalog awal berisi 18 pemeriksaan umum dengan kode LOINC, satuan UCUM, serta rentang rujukan contoh. Sesuaikan rentang berdasarkan laboratorium dan kelompok pasien sebelum penggunaan klinis.
+- Aksi kirim lab membentuk dan mengirim FHIR R4 `ServiceRequest`, `Observation`, dan `DiagnosticReport` memakai helper SATUSEHAT yang sudah ada. Pengiriman memerlukan konfigurasi SATUSEHAT, IHS Number pasien/dokter, dan ID Encounter SATUSEHAT (bukan ID simulasi).
+- ID resource yang dikirim disimpan pada order. Pengiriman ulang memperbarui resource yang sama jika SATUSEHAT sebelumnya mengembalikan ID.
 
 ## Alur rawat inap
 1. Daftarkan pasien. 2. Terima pasien (pilih dokter dan bed). 3. Catat perkembangan harian dan RME, pindah kamar bila perlu.

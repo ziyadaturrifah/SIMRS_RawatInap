@@ -11,6 +11,7 @@ Di hosting (Render), DATABASE_URL berisi alamat PostgreSQL dan aplikasi dijalank
 dengan `gunicorn app:app`. Password akun contoh diambil dari SIMRS_ADMIN_PASSWORD,
 SIMRS_DOCTOR_PASSWORD, dan SIMRS_NURSE_PASSWORD bila diisi.
 """
+import math
 import os
 import re
 import secrets
@@ -26,6 +27,7 @@ from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 from satusehat import (build_encounter, build_observations, get_access_token, satusehat_config,
+                       build_diagnostic_report, build_lab_observation, build_service_request,
                        send_observation, send_resource)
 
 def tentukan_database():
@@ -152,6 +154,16 @@ class Dokter(db.Model):
     rawat = db.relationship("RawatInap", back_populates="dokter")
 
 
+class JenisLab(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    nama = db.Column(db.String(100), nullable=False, unique=True)
+    kode_loinc = db.Column(db.String(20), nullable=False, unique=True)
+    satuan = db.Column(db.String(30), nullable=False)
+    nilai_rujukan_min = db.Column(db.Float)
+    nilai_rujukan_maks = db.Column(db.Float)
+    order_lab = db.relationship("OrderLab", back_populates="jenis_lab")
+
+
 class Kamar(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nama = db.Column(db.String(60), unique=True, nullable=False)
@@ -209,6 +221,9 @@ class RawatInap(db.Model):
                               order_by="Catatan.waktu.desc()",
                               cascade="all, delete-orphan")
     rme = db.relationship("Rme", back_populates="rawat")
+    order_lab = db.relationship("OrderLab", back_populates="rawat",
+                                order_by="OrderLab.waktu_order.desc()",
+                                cascade="all, delete-orphan")
 
     @property
     def bed_sekarang(self):
@@ -260,6 +275,36 @@ class Catatan(db.Model):
     instruksi = db.Column(db.Text)
     rawat = db.relationship("RawatInap", back_populates="catatan")
     penulis = db.relationship("User")
+
+
+class OrderLab(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    rawat_id = db.Column(db.Integer, db.ForeignKey("rawat_inap.id"), nullable=False)
+    jenis_lab_id = db.Column(db.Integer, db.ForeignKey("jenis_lab.id"), nullable=False)
+    pemesan_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    pengisi_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    waktu_order = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    status = db.Column(db.String(20), nullable=False, default="menunggu")
+    hasil = db.Column(db.Float)
+    waktu_hasil = db.Column(db.DateTime)
+    satusehat_service_request_id = db.Column(db.String(64))
+    satusehat_observation_id = db.Column(db.String(64))
+    satusehat_diagnostic_report_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), nullable=False, default="belum dikirim")
+    satusehat_dikirim_pada = db.Column(db.DateTime)
+    satusehat_response = db.Column(db.Text)
+    rawat = db.relationship("RawatInap", back_populates="order_lab")
+    jenis_lab = db.relationship("JenisLab", back_populates="order_lab")
+    pemesan = db.relationship("User", foreign_keys=[pemesan_id])
+    pengisi = db.relationship("User", foreign_keys=[pengisi_id])
+
+    @property
+    def abnormal(self):
+        if self.hasil is None:
+            return False
+        jenis = self.jenis_lab
+        return ((jenis.nilai_rujukan_min is not None and self.hasil < jenis.nilai_rujukan_min)
+                or (jenis.nilai_rujukan_maks is not None and self.hasil > jenis.nilai_rujukan_maks))
 
 
 class Rme(db.Model):
@@ -387,6 +432,9 @@ IZIN = {
     "pulangkan": {"dokter"},
     "tulis_rme": {"dokter"},                   # tulis, ubah, dan kirim RME
     "kirim_kunjungan": {"admin", "dokter"},    # kirim ulang Encounter rawat inap ke SATUSEHAT
+    "order_lab": {"dokter"},
+    "isi_hasil_lab": {"admin", "perawat"},
+    "kirim_lab": {"admin", "dokter"},
 }
 PERAN_INFO = {
     "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
@@ -874,7 +922,141 @@ def rawat_detail(id):
     r = db.get_or_404(RawatInap, id)
     return render_template("rawat_detail.html", r=r, kamar_opts=kamar_tersedia(),
                            sekarang=dt_input(datetime.now()), syarat_ss=syarat_encounter(r),
-                           pratinjau_ss=pratinjau_teks(r), mode_simulasi=not satusehat_siap())
+                           pratinjau_ss=pratinjau_teks(r), mode_simulasi=not satusehat_siap(),
+                           jenis_lab=JenisLab.query.order_by(JenisLab.nama).all())
+
+
+@app.route("/rawat-inap/<int:id>/lab/order", methods=["POST"])
+@izin_wajib("order_lab")
+def lab_order_baru(id):
+    r = db.get_or_404(RawatInap, id)
+    if r.status != "dirawat":
+        flash("Order laboratorium hanya bisa dibuat untuk pasien yang sedang dirawat.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    try:
+        ids = [int(value) for value in request.form.getlist("jenis_lab_ids")]
+    except ValueError:
+        flash("Pilih pemeriksaan laboratorium yang valid.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    if not ids or len(ids) != len(set(ids)):
+        flash("Pilih minimal satu pemeriksaan laboratorium tanpa pilihan ganda.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    jenis_lab = JenisLab.query.filter(JenisLab.id.in_(ids)).all()
+    if len(jenis_lab) != len(ids):
+        flash("Satu atau lebih pemeriksaan laboratorium tidak ditemukan.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    waktu = datetime.now()
+    db.session.add_all([
+        OrderLab(rawat=r, jenis_lab=jenis, pemesan_id=g.user.id,
+                 waktu_order=waktu, status="menunggu")
+        for jenis in jenis_lab
+    ])
+    db.session.commit()
+    flash(f"{len(jenis_lab)} pemeriksaan laboratorium berhasil diorder.", "success")
+    return redirect(url_for("rawat_detail", id=id))
+
+
+@app.route("/order-lab/<int:id>/hasil", methods=["POST"])
+@izin_wajib("isi_hasil_lab")
+def lab_hasil_simpan(id):
+    order = db.get_or_404(OrderLab, id)
+    if order.status != "menunggu":
+        flash("Hasil order ini sudah tersimpan dan tidak dapat diubah.", "danger")
+        return redirect(url_for("rawat_detail", id=order.rawat_id))
+    try:
+        hasil = float(request.form.get("hasil", "").strip().replace(",", "."))
+    except ValueError:
+        hasil = None
+    if hasil is None or not math.isfinite(hasil):
+        flash("Hasil pemeriksaan harus berupa angka yang valid.", "danger")
+        return redirect(url_for("rawat_detail", id=order.rawat_id))
+    order.hasil = hasil
+    order.waktu_hasil = datetime.now()
+    order.pengisi_id = g.user.id
+    order.status = "selesai"
+    db.session.commit()
+    flash(f"Hasil {order.jenis_lab.nama} berhasil disimpan.", "success")
+    return redirect(url_for("rawat_detail", id=order.rawat_id))
+
+
+def _kirim_resource_lab(resource, config, token, resource_id=None):
+    status, response = send_resource(resource, config["api_url"], token,
+                                     resource_id=resource_id)
+    if status is None or not 200 <= status < 300:
+        detail = response.get("error", response) if isinstance(response, dict) else response
+        raise RuntimeError(f"HTTP {status or 'jaringan'}: {str(detail)[:1000]}")
+    if isinstance(response, dict):
+        remote_id = response.get("id") or resource_id
+    else:
+        remote_id = resource_id
+    if not remote_id:
+        raise RuntimeError("SATUSEHAT menerima resource tanpa mengembalikan ID resource.")
+    return remote_id
+
+
+@app.route("/order-lab/<int:id>/kirim-satusehat", methods=["POST"])
+@izin_wajib("kirim_lab")
+def lab_kirim_satusehat(id):
+    order = db.get_or_404(OrderLab, id)
+    r = order.rawat
+    config = satusehat_config()
+    required = {
+        "IHS Number pasien": r.pasien.satusehat_ihs_id,
+        "IHS Number dokter": r.dokter.satusehat_ihs_id,
+        "ID Encounter": r.satusehat_encounter_id,
+        "ID Organization": config["organization_id"],
+        "client ID": config["client_id"],
+        "client secret": config["client_secret"],
+    }
+    missing = [label for label, value in required.items() if not value]
+    if missing or (r.satusehat_encounter_id or "").startswith("SIM-"):
+        if (r.satusehat_encounter_id or "").startswith("SIM-"):
+            missing.append("ID Encounter SATUSEHAT asli (bukan simulasi)")
+        flash("Belum bisa mengirim order lab: " + ", ".join(missing) + ".", "danger")
+        return redirect(url_for("rawat_detail", id=r.id))
+
+    order.satusehat_dikirim_pada = datetime.now()
+    try:
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        service_request = build_service_request(
+            order, r.pasien.satusehat_ihs_id, r.satusehat_encounter_id,
+            r.dokter.satusehat_ihs_id, config["organization_id"],
+        )
+        order.satusehat_service_request_id = _kirim_resource_lab(
+            service_request, config, token, order.satusehat_service_request_id
+        )
+        if order.status == "selesai":
+            observation = build_lab_observation(
+                order, r.pasien.satusehat_ihs_id, r.satusehat_encounter_id,
+                r.dokter.satusehat_ihs_id, config["organization_id"],
+                order.satusehat_service_request_id,
+            )
+            order.satusehat_observation_id = _kirim_resource_lab(
+                observation, config, token, order.satusehat_observation_id
+            )
+            report = build_diagnostic_report(
+                order, r.pasien.satusehat_ihs_id, r.satusehat_encounter_id,
+                order.satusehat_observation_id, order.satusehat_service_request_id,
+                r.dokter.satusehat_ihs_id, config["organization_id"],
+            )
+            order.satusehat_diagnostic_report_id = _kirim_resource_lab(
+                report, config, token, order.satusehat_diagnostic_report_id
+            )
+        order.satusehat_status = "terkirim"
+        order.satusehat_response = None
+        db.session.commit()
+        pesan = ("Order dan hasil laboratorium berhasil dikirim ke SATUSEHAT."
+                 if order.status == "selesai"
+                 else "Order ServiceRequest berhasil dikirim ke SATUSEHAT.")
+        flash(pesan, "success")
+    except (ValueError, RuntimeError) as exc:
+        order.satusehat_status = (
+            "sebagian" if order.satusehat_service_request_id else "gagal"
+        )
+        order.satusehat_response = str(exc)[:2000]
+        db.session.commit()
+        flash(f"Pengiriman laboratorium ke SATUSEHAT gagal: {exc}", "danger")
+    return redirect(url_for("rawat_detail", id=r.id))
 
 
 # --------------------------------------------------------------------------
@@ -1423,6 +1605,33 @@ def sinkron_akun():
 
 
 def seed():
+    jenis_lab_seed = [
+        ("Hemoglobin", "718-7", "g/dL", 12, 17),
+        ("Leukosit", "6690-2", "10*3/uL", 4, 10),
+        ("Trombosit", "777-3", "10*3/uL", 150, 400),
+        ("Glukosa darah sewaktu", "2345-7", "mg/dL", 70, 140),
+        ("Ureum", "3094-0", "mg/dL", 10, 50),
+        ("Kreatinin", "2160-0", "mg/dL", 0.6, 1.3),
+        ("Natrium", "2951-2", "mmol/L", 135, 145),
+        ("Kalium", "2823-3", "mmol/L", 3.5, 5.1),
+        ("Klorida", "2075-0", "mmol/L", 98, 107),
+        ("Hematokrit", "4544-3", "%", 36, 50),
+        ("Eritrosit", "789-8", "10*6/uL", 4, 5.5),
+        ("CRP", "1988-5", "mg/L", 0, 5),
+        ("AST (SGOT)", "1920-8", "U/L", 5, 40),
+        ("ALT (SGPT)", "1742-6", "U/L", 7, 56),
+        ("Bilirubin total", "1975-2", "mg/dL", 0.1, 1.2),
+        ("HbA1c", "4548-4", "%", 4, 5.6),
+        ("Kalsium", "17861-6", "mg/dL", 8.5, 10.5),
+        ("Kolesterol total", "2093-3", "mg/dL", 0, 200),
+    ]
+    for nama, loinc, satuan, minimum, maksimum in jenis_lab_seed:
+        if not JenisLab.query.filter_by(kode_loinc=loinc).first():
+            db.session.add(JenisLab(
+                nama=nama, kode_loinc=loinc, satuan=satuan,
+                nilai_rujukan_min=minimum, nilai_rujukan_maks=maksimum,
+            ))
+    db.session.commit()
     if User.query.first():
         sinkron_akun()
         return
@@ -1735,7 +1944,7 @@ with app.app_context():
 
 if __name__ == "__main__":
     app.run(
-        host="0.0.0.0",
+        host=os.environ.get("HOST", "127.0.0.1"),
         port=int(os.environ.get("PORT", 5000)),
         debug=os.environ.get("FLASK_DEBUG") == "1",
     )
