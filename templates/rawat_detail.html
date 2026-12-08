@@ -184,6 +184,8 @@
     </section>
     {% endif %}
 
+    {% if bisa('lihat_radiologi') %}{% include "_radiologi_panel.html" %}{% endif %}
+
     {% if bisa('lihat_resep') %}
     <section class="panel">
       <h2>Resep dan obat</h2>
