@@ -43,7 +43,7 @@
     {% if r.bmi %}<span>BMI {{ r.bmi|string|replace('.', ',') }}</span>{% endif %}
   </div>
   {% if r.keluhan %}<p><em>Keluhan:</em> {{ r.keluhan }}</p>{% endif %}
-  {% if r.resep %}<p><em>Resep:</em> {{ r.resep }}</p>{% endif %}
+  {% if r.resep %}<p><em>Resep lama (teks bebas):</em> {{ r.resep }}</p>{% endif %}
   <a href="{{ url_for('rme_detail', id=r.id) }}">Buka catatan lengkap</a>
 </article>
 {% else %}

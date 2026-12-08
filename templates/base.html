@@ -47,6 +47,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M12 14v5m-2.5-2.5h5"/></svg>
           <span>Dokter</span>
         </a>
+        <a href="{{ url_for('obat_list') }}" class="{{ 'on' if ep.startswith('obat') }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4a5 5 0 0 1 0 10h-4a5 5 0 0 1 0-10Z"/><path d="m7 7 10 10M8 21h8a5 5 0 0 0 0-10h-1"/></svg>
+          <span>Master Obat</span>
+        </a>
         {% endif %}
       </nav>
 

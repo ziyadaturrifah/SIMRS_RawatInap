@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}Master obat{% endblock %}
+{% block header %}
+<div><h1>Master obat</h1><p class="sub">Katalog obat untuk resep rawat inap</p></div>
+<div class="head-actions"><a class="btn btn-primary" href="{{ url_for('obat_baru') }}">Tambah obat</a></div>
+{% endblock %}
+{% block content %}
+<div class="alert alert-info">
+  Kode KFA pada katalog harus diverifikasi dari sumber resmi. Obat tanpa kode KFA tetap bisa dipakai untuk pencatatan lokal, tetapi tidak dapat dikirim ke SATUSEHAT.
+</div>
+<form class="filters" method="get">
+  <input class="form-control" type="search" name="q" value="{{ q }}" placeholder="Cari nama, bentuk, kekuatan, atau kode KFA" aria-label="Cari obat">
+  <button class="btn btn-primary">Cari</button>
+  {% if q %}<a class="btn btn-link" href="{{ url_for('obat_list') }}">Atur ulang</a>{% endif %}
+</form>
+<div class="panel p-0 table-wrap">
+  <table class="table align-middle mb-0">
+    <thead><tr><th>Nama</th><th>Bentuk</th><th>Kekuatan</th><th>Kode KFA</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+    {% for item in obat %}
+      <tr>
+        <td>{{ item.nama }}</td>
+        <td>{{ item.bentuk }}</td>
+        <td>{{ item.kekuatan }}</td>
+        <td>{{ item.kode_kfa or 'Belum diverifikasi' }}</td>
+        <td>{{ 'Aktif' if item.aktif else 'Nonaktif' }}</td>
+        <td class="text-end"><a class="btn btn-outline-secondary btn-sm" href="{{ url_for('obat_ubah', id=item.id) }}">Ubah</a></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="empty">Belum ada obat yang cocok.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

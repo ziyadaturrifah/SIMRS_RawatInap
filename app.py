@@ -28,6 +28,7 @@ from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 from satusehat import (build_encounter, build_observations, get_access_token, satusehat_config,
                        build_diagnostic_report, build_lab_observation, build_service_request,
+                       build_medication, build_medication_request,
                        send_observation, send_resource)
 
 def tentukan_database():
@@ -80,6 +81,17 @@ print(f"[SIMRS] Database aktif: {DB_BACKEND}")
 KELAS = ["VIP", "Kelas 1", "Kelas 2", "Kelas 3"]
 PENJAMIN = ["Umum", "BPJS", "Asuransi"]
 GOL_DARAH = ["-", "A", "B", "AB", "O"]
+SATUAN_DOSIS = ["mg", "mcg", "g", "mL", "IU", "tablet", "kapsul", "tetes", "puff", "unit"]
+RUTE_OBAT = [
+    ("oral", "Oral"),
+    ("intravena", "Intravena"),
+    ("intramuskular", "Intramuskular"),
+    ("subkutan", "Subkutan"),
+    ("topikal", "Topikal"),
+    ("inhalasi", "Inhalasi"),
+    ("rektal", "Rektal"),
+    ("oftalmik", "Oftalmik"),
+]
 CARA_PULANG = ["Sembuh", "Membaik", "Dirujuk",
                "Pulang atas permintaan sendiri", "Meninggal"]
 JENIS_RME = ["Rawat inap", "Rawat jalan", "IGD"]
@@ -164,6 +176,16 @@ class JenisLab(db.Model):
     order_lab = db.relationship("OrderLab", back_populates="jenis_lab")
 
 
+class Obat(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    nama = db.Column(db.String(120), nullable=False)
+    bentuk = db.Column(db.String(50), nullable=False)
+    kekuatan = db.Column(db.String(50), nullable=False)
+    kode_kfa = db.Column(db.String(64), unique=True)
+    aktif = db.Column(db.Boolean, nullable=False, default=True)
+    resep_items = db.relationship("ResepItem", back_populates="obat")
+
+
 class Kamar(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nama = db.Column(db.String(60), unique=True, nullable=False)
@@ -224,6 +246,9 @@ class RawatInap(db.Model):
     order_lab = db.relationship("OrderLab", back_populates="rawat",
                                 order_by="OrderLab.waktu_order.desc()",
                                 cascade="all, delete-orphan")
+    resep_items = db.relationship("ResepItem", back_populates="rawat",
+                                  order_by="ResepItem.waktu_order.desc()",
+                                  cascade="all, delete-orphan")
 
     @property
     def bed_sekarang(self):
@@ -305,6 +330,28 @@ class OrderLab(db.Model):
         jenis = self.jenis_lab
         return ((jenis.nilai_rujukan_min is not None and self.hasil < jenis.nilai_rujukan_min)
                 or (jenis.nilai_rujukan_maks is not None and self.hasil > jenis.nilai_rujukan_maks))
+
+
+class ResepItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    rawat_id = db.Column(db.Integer, db.ForeignKey("rawat_inap.id"), nullable=False)
+    obat_id = db.Column(db.Integer, db.ForeignKey("obat.id"), nullable=False)
+    penulis_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    dosis = db.Column(db.Float, nullable=False)
+    satuan_dosis = db.Column(db.String(20), nullable=False)
+    rute = db.Column(db.String(20), nullable=False)
+    frekuensi = db.Column(db.Integer, nullable=False)
+    jumlah = db.Column(db.Integer, nullable=False)
+    aturan_pakai = db.Column(db.String(255))
+    waktu_order = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    satusehat_medication_id = db.Column(db.String(64))
+    satusehat_medication_request_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), nullable=False, default="belum dikirim")
+    satusehat_dikirim_pada = db.Column(db.DateTime)
+    satusehat_response = db.Column(db.Text)
+    rawat = db.relationship("RawatInap", back_populates="resep_items")
+    obat = db.relationship("Obat", back_populates="resep_items")
+    penulis = db.relationship("User")
 
 
 class Rme(db.Model):
@@ -398,7 +445,8 @@ def lindungi_csrf():
 def sisipkan_konteks():
     return dict(user=getattr(g, "user", None), KELAS=KELAS, PENJAMIN=PENJAMIN,
                 GOL_DARAH=GOL_DARAH, CARA_PULANG=CARA_PULANG, today=date.today().isoformat(),
-                JENIS_RME=JENIS_RME, ICD10=ICD10)
+                JENIS_RME=JENIS_RME, ICD10=ICD10,
+                SATUAN_DOSIS=SATUAN_DOSIS, RUTE_OBAT=RUTE_OBAT)
 
 
 def login_required(f):
@@ -435,11 +483,14 @@ IZIN = {
     "order_lab": {"dokter"},
     "isi_hasil_lab": {"admin", "perawat"},
     "kirim_lab": {"admin", "dokter"},
+    "lihat_resep": {"dokter", "perawat"},
+    "buat_resep": {"dokter"},
+    "kirim_resep": {"dokter"},
 }
 PERAN_INFO = {
     "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
-    "dokter": ("Dokter", "Pemeriksaan, rekam medis, admisi, dan pemulangan pasien"),
-    "perawat": ("Perawat", "Pendaftaran pasien, tanda vital, catatan harian, dan pindah kamar"),
+    "dokter": ("Dokter", "Pemeriksaan, rekam medis, resep, admisi, dan pemulangan pasien"),
+    "perawat": ("Perawat", "Pendaftaran pasien, tanda vital, resep, catatan harian, dan pindah kamar"),
 }
 
 
@@ -450,6 +501,44 @@ def bisa(aksi):
 
 app.jinja_env.globals["bisa"] = bisa
 app.jinja_env.globals["PERAN_INFO"] = PERAN_INFO
+
+
+_ALERGI_ALIASES = {
+    "penisilin": {"amoksisilin", "amoxicillin", "ampisilin", "ampicillin", "penicillin"},
+    "penicillin": {"amoksisilin", "amoxicillin", "ampisilin", "ampicillin", "penisilin"},
+    "sulfa": {"kotrimoksazol", "cotrimoxazole", "sulfamethoxazole"},
+    "sulfamid": {"kotrimoksazol", "cotrimoxazole", "sulfamethoxazole"},
+}
+
+
+def peringatan_alergi_obat(alergi, obat):
+    if not alergi or not obat:
+        return None
+    alergi_text = re.sub(r"\s+", " ", alergi.casefold()).strip()
+    if alergi_text in {"-", "tidak ada", "tidak ada alergi", "tidak ada alergi obat"}:
+        return None
+    nama_obat = re.sub(
+        r"[^a-z0-9]+", " ",
+        f"{obat.nama} {obat.bentuk} {obat.kekuatan}".casefold(),
+    ).strip()
+    for token in re.split(r",|;|\||\bdan\b", alergi_text):
+        token_asli = token.strip()
+        token = re.sub(r"^(alergi\s*(obat)?\s*:?\s*)", "", token_asli).strip()
+        token = re.sub(r"[^a-z0-9]+", " ", token).strip()
+        if token in {"tidak diketahui", "unknown"}:
+            return "Alergi obat pasien belum teridentifikasi. Verifikasi sebelum pemberian obat."
+        if not token and "alergi obat" in token_asli:
+            return "Alergi obat pasien belum dirinci. Verifikasi sebelum pemberian obat."
+        if token in {"", "tidak ada", "tidak ada alergi", "tidak ada alergi obat", "obat", "makanan"}:
+            continue
+        aliases = _ALERGI_ALIASES.get(token, set())
+        if token in nama_obat or any(alias in nama_obat for alias in aliases):
+            return (f"Potensi kecocokan alergi: {token}. Verifikasi alergi pasien "
+                    "sebelum pemberian obat.")
+    return None
+
+
+app.jinja_env.globals["peringatan_alergi_obat"] = peringatan_alergi_obat
 
 
 def izin_wajib(aksi):
@@ -838,6 +927,88 @@ def dokter_hapus(id):
 
 
 # --------------------------------------------------------------------------
+# Master obat
+# --------------------------------------------------------------------------
+def _baca_obat(form, obat_id=None):
+    nama = form.get("nama", "").strip()
+    bentuk = form.get("bentuk", "").strip()
+    kekuatan = form.get("kekuatan", "").strip()
+    kode_kfa = form.get("kode_kfa", "").strip() or None
+    aktif = form.get("aktif") == "1"
+    errors = []
+    if not nama:
+        errors.append("Nama obat wajib diisi.")
+    if not bentuk:
+        errors.append("Bentuk obat wajib diisi.")
+    if not kekuatan:
+        errors.append("Kekuatan obat wajib diisi.")
+    if len(nama) > 120 or len(bentuk) > 50 or len(kekuatan) > 50:
+        errors.append("Nama, bentuk, atau kekuatan obat melebihi panjang maksimum.")
+    if kode_kfa and len(kode_kfa) > 64:
+        errors.append("Kode KFA tidak boleh lebih dari 64 karakter.")
+    if kode_kfa:
+        duplikat = Obat.query.filter(func.lower(Obat.kode_kfa) == kode_kfa.lower())
+        if obat_id:
+            duplikat = duplikat.filter(Obat.id != obat_id)
+        if duplikat.first():
+            errors.append("Kode KFA sudah digunakan obat lain.")
+    return errors, dict(nama=nama, bentuk=bentuk, kekuatan=kekuatan,
+                        kode_kfa=kode_kfa, aktif=aktif)
+
+
+@app.route("/obat")
+@izin_wajib("kelola_master")
+def obat_list():
+    q = request.args.get("q", "").strip()
+    query = Obat.query
+    if q:
+        like = f"%{q}%"
+        query = query.filter(or_(Obat.nama.ilike(like), Obat.bentuk.ilike(like),
+                                 Obat.kekuatan.ilike(like), Obat.kode_kfa.ilike(like)))
+    return render_template("obat_list.html", obat=query.order_by(Obat.nama, Obat.kekuatan).all(), q=q)
+
+
+@app.route("/obat/baru", methods=["GET", "POST"])
+@izin_wajib("kelola_master")
+def obat_baru():
+    if request.method == "POST":
+        errors, data = _baca_obat(request.form)
+        if not errors:
+            db.session.add(Obat(**data))
+            db.session.commit()
+            flash(f"Obat {data['nama']} ditambahkan.", "success")
+            return redirect(url_for("obat_list"))
+        for error in errors:
+            flash(error, "danger")
+        return render_template("obat_form.html", obat=None, form=request.form)
+    return render_template("obat_form.html", obat=None, form={"aktif": "1"})
+
+
+@app.route("/obat/<int:id>/ubah", methods=["GET", "POST"])
+@izin_wajib("kelola_master")
+def obat_ubah(id):
+    obat = db.get_or_404(Obat, id)
+    if request.method == "POST":
+        errors, data = _baca_obat(request.form, obat.id)
+        if not errors:
+            for key, value in data.items():
+                setattr(obat, key, value)
+            db.session.commit()
+            flash(f"Data obat {obat.nama} diperbarui.", "success")
+            return redirect(url_for("obat_list"))
+        for error in errors:
+            flash(error, "danger")
+        return render_template("obat_form.html", obat=obat, form=request.form)
+    return render_template("obat_form.html", obat=obat, form={
+        "nama": obat.nama,
+        "bentuk": obat.bentuk,
+        "kekuatan": obat.kekuatan,
+        "kode_kfa": obat.kode_kfa or "",
+        "aktif": "1" if obat.aktif else "",
+    })
+
+
+# --------------------------------------------------------------------------
 # Rawat inap
 # --------------------------------------------------------------------------
 @app.route("/rawat-inap")
@@ -923,7 +1094,70 @@ def rawat_detail(id):
     return render_template("rawat_detail.html", r=r, kamar_opts=kamar_tersedia(),
                            sekarang=dt_input(datetime.now()), syarat_ss=syarat_encounter(r),
                            pratinjau_ss=pratinjau_teks(r), mode_simulasi=not satusehat_siap(),
-                           jenis_lab=JenisLab.query.order_by(JenisLab.nama).all())
+                           jenis_lab=JenisLab.query.order_by(JenisLab.nama).all(),
+                           obat_opts=Obat.query.filter_by(aktif=True).order_by(Obat.nama).all(),
+                           satusehat_resep_siap=satusehat_siap())
+
+
+@app.route("/rawat-inap/<int:id>/resep", methods=["POST"])
+@izin_wajib("buat_resep")
+def resep_baru(id):
+    rawat = db.get_or_404(RawatInap, id)
+    if rawat.status != "dirawat":
+        flash("Resep baru hanya bisa dibuat untuk pasien yang sedang dirawat.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+
+    obat = db.session.get(Obat, request.form.get("obat_id", type=int))
+    if not obat or not obat.aktif:
+        flash("Pilih obat aktif dari master obat.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    try:
+        dosis = float(request.form.get("dosis", "").strip().replace(",", "."))
+        frekuensi = int(request.form.get("frekuensi", ""))
+        jumlah = int(request.form.get("jumlah", ""))
+    except (TypeError, ValueError):
+        flash("Dosis, frekuensi, dan jumlah harus berupa angka yang valid.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    if not math.isfinite(dosis) or not 0 < dosis <= 100000:
+        flash("Dosis harus lebih dari 0 dan tidak melebihi 100.000.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    if not 1 <= frekuensi <= 24:
+        flash("Frekuensi harus antara 1 dan 24 kali per hari.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    if not 1 <= jumlah <= 100000:
+        flash("Jumlah obat harus antara 1 dan 100.000.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    satuan_dosis = request.form.get("satuan_dosis", "")
+    rute = request.form.get("rute", "")
+    if satuan_dosis not in SATUAN_DOSIS:
+        flash("Pilih satuan dosis yang valid.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    if rute not in {value for value, _ in RUTE_OBAT}:
+        flash("Pilih rute pemberian obat yang valid.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+
+    aturan_pakai = request.form.get("aturan_pakai", "").strip()
+    if len(aturan_pakai) > 255:
+        flash("Aturan pakai tidak boleh lebih dari 255 karakter.", "danger")
+        return redirect(url_for("rawat_detail", id=id))
+    item = ResepItem(
+        rawat=rawat,
+        obat=obat,
+        penulis_id=g.user.id,
+        dosis=dosis,
+        satuan_dosis=satuan_dosis,
+        rute=rute,
+        frekuensi=frekuensi,
+        jumlah=jumlah,
+        aturan_pakai=aturan_pakai or None,
+    )
+    db.session.add(item)
+    db.session.commit()
+    flash(f"Resep {obat.nama} berhasil disimpan.", "success")
+    warning = peringatan_alergi_obat(rawat.pasien.alergi, obat)
+    if warning:
+        flash(warning, "warning")
+    return redirect(url_for("rawat_detail", id=id))
 
 
 @app.route("/rawat-inap/<int:id>/lab/order", methods=["POST"])
@@ -979,7 +1213,7 @@ def lab_hasil_simpan(id):
     return redirect(url_for("rawat_detail", id=order.rawat_id))
 
 
-def _kirim_resource_lab(resource, config, token, resource_id=None):
+def _kirim_resource_satusehat(resource, config, token, resource_id=None):
     status, response = send_resource(resource, config["api_url"], token,
                                      resource_id=resource_id)
     if status is None or not 200 <= status < 300:
@@ -992,6 +1226,62 @@ def _kirim_resource_lab(resource, config, token, resource_id=None):
     if not remote_id:
         raise RuntimeError("SATUSEHAT menerima resource tanpa mengembalikan ID resource.")
     return remote_id
+
+
+@app.route("/resep/<int:id>/kirim-satusehat", methods=["POST"])
+@izin_wajib("kirim_resep")
+def resep_kirim_satusehat(id):
+    item = db.get_or_404(ResepItem, id)
+    rawat = item.rawat
+    config = satusehat_config()
+    required = {
+        "IHS Number pasien": rawat.pasien.satusehat_ihs_id,
+        "IHS Number dokter": rawat.dokter.satusehat_ihs_id,
+        "ID Encounter": rawat.satusehat_encounter_id,
+        "ID Organization": config["organization_id"],
+        "client ID": config["client_id"],
+        "client secret": config["client_secret"],
+        "kode KFA obat": item.obat.kode_kfa,
+    }
+    missing = [label for label, value in required.items() if not value]
+    if rawat.satusehat_encounter_id and rawat.satusehat_encounter_id.startswith("SIM-"):
+        missing.append("ID Encounter SATUSEHAT asli (bukan simulasi)")
+    if missing:
+        flash("Belum bisa mengirim resep: " + ", ".join(missing) + ".", "danger")
+        return redirect(url_for("rawat_detail", id=rawat.id))
+    if rawat.status != "dirawat":
+        flash("Resep hanya bisa dikirim untuk pasien yang masih dirawat.", "danger")
+        return redirect(url_for("rawat_detail", id=rawat.id))
+
+    item.satusehat_dikirim_pada = datetime.now()
+    try:
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        medication = build_medication(item.obat)
+        item.satusehat_medication_id = _kirim_resource_satusehat(
+            medication, config, token, item.satusehat_medication_id
+        )
+        item.satusehat_status = "sebagian"
+        db.session.commit()
+        medication_request = build_medication_request(
+            item, rawat.pasien.satusehat_ihs_id, rawat.satusehat_encounter_id,
+            rawat.dokter.satusehat_ihs_id, config["organization_id"],
+            item.satusehat_medication_id,
+        )
+        item.satusehat_medication_request_id = _kirim_resource_satusehat(
+            medication_request, config, token, item.satusehat_medication_request_id
+        )
+        item.satusehat_status = "terkirim"
+        item.satusehat_response = None
+        db.session.commit()
+        flash("Medication dan MedicationRequest berhasil dikirim ke SATUSEHAT.", "success")
+    except (ValueError, RuntimeError) as exc:
+        item.satusehat_status = (
+            "sebagian" if item.satusehat_medication_id else "gagal"
+        )
+        item.satusehat_response = str(exc)[:2000]
+        db.session.commit()
+        flash(f"Pengiriman resep ke SATUSEHAT gagal: {exc}", "danger")
+    return redirect(url_for("rawat_detail", id=rawat.id))
 
 
 @app.route("/order-lab/<int:id>/kirim-satusehat", methods=["POST"])
@@ -1022,7 +1312,7 @@ def lab_kirim_satusehat(id):
             order, r.pasien.satusehat_ihs_id, r.satusehat_encounter_id,
             r.dokter.satusehat_ihs_id, config["organization_id"],
         )
-        order.satusehat_service_request_id = _kirim_resource_lab(
+        order.satusehat_service_request_id = _kirim_resource_satusehat(
             service_request, config, token, order.satusehat_service_request_id
         )
         if order.status == "selesai":
@@ -1031,7 +1321,7 @@ def lab_kirim_satusehat(id):
                 r.dokter.satusehat_ihs_id, config["organization_id"],
                 order.satusehat_service_request_id,
             )
-            order.satusehat_observation_id = _kirim_resource_lab(
+            order.satusehat_observation_id = _kirim_resource_satusehat(
                 observation, config, token, order.satusehat_observation_id
             )
             report = build_diagnostic_report(
@@ -1039,7 +1329,7 @@ def lab_kirim_satusehat(id):
                 order.satusehat_observation_id, order.satusehat_service_request_id,
                 r.dokter.satusehat_ihs_id, config["organization_id"],
             )
-            order.satusehat_diagnostic_report_id = _kirim_resource_lab(
+            order.satusehat_diagnostic_report_id = _kirim_resource_satusehat(
                 report, config, token, order.satusehat_diagnostic_report_id
             )
         order.satusehat_status = "terkirim"
@@ -1365,7 +1655,7 @@ def _baca_rme(f, pasien):
         d[kolom], ok = _angka(f.get(kolom), tipe, lo, hi)
         if not ok:
             errors.append(f"{label} tidak valid. Isi dengan angka yang masuk akal atau kosongkan.")
-    for kolom in ("keluhan", "pemeriksaan", "rencana", "tindakan", "resep"):
+    for kolom in ("keluhan", "pemeriksaan", "rencana", "tindakan"):
         d[kolom] = f.get(kolom, "").strip()
     return errors, d
 
@@ -1376,7 +1666,7 @@ def _form_dari_rme(r):
                 nadi=r.nadi, suhu=r.suhu, respirasi=r.respirasi, spo2=r.spo2,
                 berat_badan=r.berat_badan, tinggi_badan=r.tinggi_badan,
                 pemeriksaan=r.pemeriksaan, kode_icd=r.kode_icd, diagnosa=r.diagnosa,
-                rencana=r.rencana, tindakan=r.tindakan, resep=r.resep,
+                rencana=r.rencana, tindakan=r.tindakan,
                 satusehat_encounter_id=r.satusehat_encounter_id,
                 satusehat_practitioner_id=r.satusehat_practitioner_id)
 
@@ -1631,6 +1921,47 @@ def seed():
                 nama=nama, kode_loinc=loinc, satuan=satuan,
                 nilai_rujukan_min=minimum, nilai_rujukan_maks=maksimum,
             ))
+    obat_seed = [
+            ("Paracetamol", "Tablet", "500 mg"),
+            ("Ibuprofen", "Tablet", "400 mg"),
+            ("Asam mefenamat", "Kapsul", "500 mg"),
+            ("Amoksisilin", "Kapsul", "500 mg"),
+            ("Ampisilin", "Kapsul", "500 mg"),
+            ("Azitromisin", "Tablet", "500 mg"),
+            ("Sefiksim", "Kapsul", "200 mg"),
+            ("Seftriakson", "Serbuk injeksi", "1 g"),
+            ("Siprofloksasin", "Tablet", "500 mg"),
+            ("Metronidazol", "Tablet", "500 mg"),
+            ("Omeprazol", "Kapsul", "20 mg"),
+            ("Pantoprazol", "Tablet", "40 mg"),
+            ("Antasida", "Tablet kunyah", "200 mg/200 mg/50 mg"),
+            ("Ondansetron", "Tablet", "4 mg"),
+            ("Metoklopramid", "Tablet", "10 mg"),
+            ("Amlodipin", "Tablet", "5 mg"),
+            ("Amlodipin", "Tablet", "10 mg"),
+            ("Kaptopril", "Tablet", "25 mg"),
+            ("Furosemid", "Tablet", "40 mg"),
+            ("Spironolakton", "Tablet", "25 mg"),
+            ("Metformin", "Tablet", "500 mg"),
+            ("Metformin", "Tablet", "850 mg"),
+            ("Glimepirid", "Tablet", "2 mg"),
+            ("Salbutamol", "Inhaler", "100 mcg/dosis"),
+            ("Ambroksol", "Tablet", "30 mg"),
+            ("Setirizin", "Tablet", "10 mg"),
+            ("Loratadin", "Tablet", "10 mg"),
+            ("Deksametason", "Tablet", "0,5 mg"),
+            ("Hidrokortison", "Serbuk injeksi", "100 mg"),
+            ("Insulin regular", "Cairan injeksi", "100 IU/mL"),
+            ("Natrium klorida 0,9%", "Infus", "500 mL"),
+            ("Ringer laktat", "Infus", "500 mL"),
+            ("Dekstrosa 5%", "Infus", "500 mL"),
+            ("Kalium klorida", "Konsentrat injeksi", "7,46%"),
+            ("Lidokain", "Injeksi", "2%"),
+    ]
+    for nama, bentuk, kekuatan in obat_seed:
+            ada = Obat.query.filter_by(nama=nama, bentuk=bentuk, kekuatan=kekuatan).first()
+            if not ada:
+                db.session.add(Obat(nama=nama, bentuk=bentuk, kekuatan=kekuatan))
     db.session.commit()
     if User.query.first():
         sinkron_akun()

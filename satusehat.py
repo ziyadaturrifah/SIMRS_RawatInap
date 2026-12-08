@@ -1,5 +1,6 @@
 """FHIR Observation construction and SATUSEHAT transport helpers."""
 import json
+import math
 import os
 from datetime import datetime
 from urllib.error import HTTPError, URLError
@@ -347,6 +348,141 @@ def _lab_datetime(value):
     if not isinstance(value, datetime):
         raise ValueError("Waktu resource laboratorium tidak valid.")
     return value.isoformat() if value.tzinfo else value.strftime("%Y-%m-%dT%H:%M:%S+07:00")
+
+
+def build_medication(obat):
+    kode_kfa = (getattr(obat, "kode_kfa", None) or "").strip()
+    if not kode_kfa:
+        raise ValueError("Kode KFA obat belum diisi.")
+    if not all((getattr(obat, "nama", None), getattr(obat, "bentuk", None),
+                getattr(obat, "kekuatan", None))):
+        raise ValueError("Nama, bentuk, dan kekuatan obat wajib tersedia.")
+    return {
+        "resourceType": "Medication",
+        "meta": {"profile": [
+            "https://fhir.kemkes.go.id/r4/StructureDefinition/Medication"
+        ]},
+        "code": {
+            "coding": [{
+                "system": "http://sys-ids.kemkes.go.id/kfa",
+                "code": kode_kfa,
+                "display": f"{obat.nama} {obat.kekuatan}",
+            }],
+            "text": f"{obat.nama} {obat.kekuatan}",
+        },
+        "form": {"text": obat.bentuk},
+        "status": "active",
+    }
+
+
+_MEDICATION_ROUTES = {
+    "oral": ("26643006", "Oral route"),
+    "intravena": ("47625008", "Intravenous route"),
+    "intramuskular": ("78421000", "Intramuscular route"),
+    "subkutan": ("34206005", "Subcutaneous route"),
+    "topikal": ("6064005", "Topical route"),
+    "inhalasi": ("447694001", "Inhalation route"),
+    "rektal": ("37161004", "Rectal route"),
+    "oftalmik": ("54485002", "Ophthalmic route"),
+}
+_MEDICATION_DOSE_UNITS = {
+    "mg": "mg",
+    "mcg": "ug",
+    "g": "g",
+    "mL": "mL",
+    "IU": "[iU]",
+    "tablet": "{tbl}",
+    "kapsul": "{cap}",
+    "tetes": "{drop}",
+    "puff": "{puff}",
+    "unit": "1",
+}
+
+
+def build_medication_request(resep, patient_id, encounter_id,
+                             practitioner_id, organization_id, medication_id):
+    references = {
+        "IHS Number pasien": patient_id,
+        "ID Encounter": encounter_id,
+        "IHS Number dokter": practitioner_id,
+        "ID Organization": organization_id,
+        "ID Medication": medication_id,
+    }
+    missing = [label for label, value in references.items() if not value]
+    if missing:
+        raise ValueError("Referensi SATUSEHAT belum lengkap: " + ", ".join(missing) + ".")
+
+    route = _MEDICATION_ROUTES.get((getattr(resep, "rute", "") or "").lower())
+    if not route:
+        raise ValueError("Rute pemberian obat tidak valid.")
+    satuan = getattr(resep, "satuan_dosis", None)
+    if satuan not in _MEDICATION_DOSE_UNITS:
+        raise ValueError("Satuan dosis obat tidak valid.")
+    try:
+        dosis = float(resep.dosis)
+        frekuensi = int(resep.frekuensi)
+        jumlah = int(resep.jumlah)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Dosis, frekuensi, dan jumlah resep tidak valid.") from exc
+    if not math.isfinite(dosis) or dosis <= 0 or frekuensi < 1 or jumlah < 1:
+        raise ValueError("Dosis, frekuensi, dan jumlah resep harus lebih dari 0.")
+
+    obat = resep.obat
+    aturan = (getattr(resep, "aturan_pakai", None) or "").strip()
+    instruksi = f"{dosis:g} {satuan}, {frekuensi} kali sehari"
+    if aturan:
+        instruksi += f". {aturan}"
+    return {
+        "resourceType": "MedicationRequest",
+        "meta": {"profile": [
+            "https://fhir.kemkes.go.id/r4/StructureDefinition/MedicationRequest"
+        ]},
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/prescription/{organization_id}",
+            "value": f"resep-{resep.id}",
+        }],
+        "status": "active",
+        "intent": "order",
+        "medicationReference": {
+            "reference": f"Medication/{medication_id}",
+            "display": f"{obat.nama} {obat.kekuatan}",
+        },
+        "subject": {"reference": f"Patient/{patient_id}"},
+        "encounter": {"reference": f"Encounter/{encounter_id}"},
+        "authoredOn": _lab_datetime(resep.waktu_order),
+        "requester": {"reference": f"Practitioner/{practitioner_id}"},
+        "dosageInstruction": [{
+            "text": instruksi,
+            "timing": {"repeat": {
+                "frequency": frekuensi,
+                "period": 1,
+                "periodUnit": "d",
+            }},
+            "route": {
+                "coding": [{
+                    "system": "http://snomed.info/sct",
+                    "code": route[0],
+                    "display": route[1],
+                }],
+                "text": route[1],
+            },
+            "doseAndRate": [{
+                "doseQuantity": {
+                    "value": dosis,
+                    "unit": satuan,
+                    "system": "http://unitsofmeasure.org",
+                    "code": _MEDICATION_DOSE_UNITS[satuan],
+                }
+            }],
+            **({"patientInstruction": aturan} if aturan else {}),
+        }],
+        "dispenseRequest": {
+            "quantity": {
+                "value": jumlah,
+                "unit": obat.bentuk,
+            }
+        },
+    }
 
 
 def _lab_code(order_lab):
