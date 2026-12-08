@@ -190,14 +190,42 @@
       <form method="post" action="{{ url_for('resep_baru', id=r.id) }}" class="panel bg-light">
         {{ csrf() }}
         <h3 class="h5">Buat resep</h3>
-        {% if obat_opts %}
-        <label class="form-label" for="obatResep">Obat</label>
-        <select class="form-select mb-2" id="obatResep" name="obat_id" required>
-          <option value="">Pilih obat dari master</option>
+        <div class="form-check">
+          <input class="form-check-input" type="radio" name="mode_obat" id="modeObatKatalog" value="katalog" checked>
+          <label class="form-check-label" for="modeObatKatalog">Pilih obat dari katalog</label>
+        </div>
+        <label class="form-label mt-2" for="obatResep">Obat di katalog</label>
+        <select class="form-select mb-2" id="obatResep" name="obat_id">
+          <option value="">Pilih obat</option>
           {% for obat in obat_opts %}
           <option value="{{ obat.id }}">{{ obat.nama }} · {{ obat.bentuk }} · {{ obat.kekuatan }}{% if obat.kode_kfa %} · KFA {{ obat.kode_kfa }}{% else %} · KFA belum diverifikasi{% endif %}</option>
           {% endfor %}
         </select>
+        <div class="form-check mt-2">
+          <input class="form-check-input" type="radio" name="mode_obat" id="modeObatBaru" value="baru">
+          <label class="form-check-label" for="modeObatBaru">Tambah obat baru ke master</label>
+        </div>
+        <div class="border rounded p-3 mt-2 mb-3">
+          <p class="form-text">Isi jika memilih tambah obat baru. Obat akan masuk ke katalog aktif; kode KFA boleh dikosongkan untuk penggunaan lokal, tetapi wajib diverifikasi sebelum pengiriman sungguhan.</p>
+          <div class="row g-2">
+            <div class="col-12 col-md-4">
+              <label class="form-label" for="namaObatBaru">Nama obat</label>
+              <input class="form-control" id="namaObatBaru" name="nama" maxlength="120">
+            </div>
+            <div class="col-6 col-md-4">
+              <label class="form-label" for="bentukObatBaru">Bentuk</label>
+              <input class="form-control" id="bentukObatBaru" name="bentuk" maxlength="50" placeholder="Contoh: Tablet">
+            </div>
+            <div class="col-6 col-md-4">
+              <label class="form-label" for="kekuatanObatBaru">Kekuatan</label>
+              <input class="form-control" id="kekuatanObatBaru" name="kekuatan" maxlength="50" placeholder="Contoh: 500 mg">
+            </div>
+            <div class="col-12">
+              <label class="form-label" for="kodeKfaObatBaru">Kode KFA (opsional)</label>
+              <input class="form-control" id="kodeKfaObatBaru" name="kode_kfa" maxlength="64">
+            </div>
+          </div>
+        </div>
         <div class="row g-2">
           <div class="col-6 col-md-4">
             <label class="form-label" for="dosisResep">Dosis tiap pemberian</label>
@@ -230,9 +258,6 @@
         </div>
         <p class="form-text mt-2">Pastikan pilihan obat, dosis, dan rute sudah diverifikasi sebelum menyimpan.</p>
         <button class="btn btn-primary">Simpan resep</button>
-        {% else %}
-        <p class="mb-0">Belum ada obat aktif di master. Hubungi admin untuk menambah obat.</p>
-        {% endif %}
       </form>
       {% endif %}
 
@@ -249,7 +274,7 @@
         {% if item.aturan_pakai %}<p class="mb-1"><em>Aturan pakai:</em> {{ item.aturan_pakai }}</p>{% endif %}
         {% set warning_alergi = peringatan_alergi_obat(r.pasien.alergi, item.obat) %}
         {% if warning_alergi %}<div class="alert alert-warning py-2">{{ warning_alergi }}</div>{% endif %}
-        {% if item.satusehat_response %}<p class="small text-danger">{{ item.satusehat_response }}</p>{% endif %}
+        {% if item.satusehat_response %}<p class="small {% if item.satusehat_status == 'simulasi' %}text-primary{% else %}text-danger{% endif %}">{{ item.satusehat_response }}</p>{% endif %}
         {% if bisa('kirim_resep') %}
         {% set siap_kirim_resep = satusehat_resep_siap and r.satusehat_encounter_id and not r.satusehat_encounter_id.startswith('SIM-') and r.pasien.satusehat_ihs_id and r.dokter.satusehat_ihs_id and item.obat.kode_kfa %}
         <form method="post" action="{{ url_for('resep_kirim_satusehat', id=item.id) }}">
@@ -259,6 +284,13 @@
           </button>
           {% if not siap_kirim_resep %}<small class="text-muted">Perlu kredensial, IHS, Encounter asli, dan kode KFA terverifikasi.</small>{% endif %}
         </form>
+        {% if r.status == 'dirawat' and item.satusehat_status not in ['terkirim', 'sebagian'] %}
+        <form method="post" action="{{ url_for('resep_simulasi_satusehat', id=item.id) }}" class="mt-2">
+          {{ csrf() }}
+          <button class="btn btn-outline-secondary btn-sm">Simulasikan pengiriman (lokal)</button>
+          <small class="d-block text-muted">Hanya membentuk resource contoh di SIMRS; tidak dikirim ke SATUSEHAT.</small>
+        </form>
+        {% endif %}
         {% endif %}
       </article>
       {% else %}

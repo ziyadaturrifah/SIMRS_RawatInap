@@ -99,9 +99,11 @@ yang belum dicatat hari ini.
 
 ### Resep obat terstruktur
 - Dokter membuat resep dari halaman detail rawat inap; dokter dan perawat dapat melihat daftar resep serta peringatan kecocokan teks dengan alergi pasien.
+- Saat membuat resep, dokter dapat memilih obat katalog atau menambahkan obat baru langsung ke katalog aktif. Kode KFA boleh kosong untuk penggunaan lokal; jangan mengisi kode perkiraan.
 - Admin mengelola **Master Obat**: nama, bentuk, kekuatan, kode KFA, dan status aktif. Seed menyediakan 35 contoh obat tanpa mengarang kode KFA; lengkapi kode dari sumber resmi sebelum mengirim ke SATUSEHAT.
 - Resep menyimpan dosis, satuan dosis, rute, frekuensi harian, jumlah, dan aturan pakai. Resep teks bebas lama di RME tetap ditampilkan sebagai data historis, tetapi form RME baru tidak membuat resep teks.
-- Pengiriman ke SATUSEHAT membentuk `Medication` dan `MedicationRequest`. Pengiriman memerlukan kode KFA terverifikasi, kredensial, IHS Number pasien/dokter, dan Encounter SATUSEHAT asli. Peringatan alergi berbasis kecocokan teks sederhana dan bukan pengganti pemeriksaan klinis.
+- Tombol **Simulasikan pengiriman (lokal)** membentuk resource contoh dan mencatat status simulasi di SIMRS, tetapi tidak menghubungi atau mengirim data ke SATUSEHAT. Pengiriman sungguhan tetap memerlukan kode KFA terverifikasi, kredensial, IHS Number pasien/dokter, dan Encounter SATUSEHAT asli.
+- Pengiriman ke SATUSEHAT membentuk `Medication` dan `MedicationRequest`. Peringatan alergi berbasis kecocokan teks sederhana dan bukan pengganti pemeriksaan klinis.
 
 ### Pengiriman hasil pemeriksaan ke SATUSEHAT
 - Dari detail RME, tombol **Kirim SATUSEHAT** mengirim tanda vital dan narasi pemeriksaan fisik sebagai FHIR R4 `Observation`.

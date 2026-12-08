@@ -48,6 +48,15 @@ class BuildMedicationResourcesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Kode KFA"):
             build_medication(buat_obat(""))
 
+    def test_build_medication_uses_local_code_only_in_simulation(self):
+        resource = build_medication(buat_obat(""), simulation=True)
+
+        self.assertEqual(
+            resource["code"]["coding"][0]["system"],
+            "urn:simrs:medication-catalog",
+        )
+        self.assertEqual(resource["code"]["coding"][0]["code"], "obat-1")
+
     def test_build_medication_request_maps_structured_dosage_and_references(self):
         resource = build_medication_request(
             buat_resep(), "patient-1", "encounter-1", "practitioner-1",
@@ -173,6 +182,54 @@ class PrescriptionWorkflowTests(unittest.TestCase):
             rawat.pasien.alergi = alergi_lama
             db.session.commit()
 
+    def test_doctor_can_add_unlisted_medicine_while_creating_prescription(self):
+        data = {
+            "_csrf": "prescription-test-token",
+            "mode_obat": "baru",
+            "nama": "Obat Dokter Uji",
+            "bentuk": "Tablet",
+            "kekuatan": "25 mg",
+            "kode_kfa": "",
+            "dosis": "1",
+            "satuan_dosis": "tablet",
+            "rute": "oral",
+            "frekuensi": "2",
+            "jumlah": "6",
+        }
+        client = self.client_as(self.doctor_id)
+        response = client.post(
+            f"/rawat-inap/{self.rawat_id}/resep",
+            data=data,
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Tambah obat baru ke master", response.get_data(as_text=True))
+        self.assertIn("ditambahkan ke master", response.get_data(as_text=True))
+        with app.app_context():
+            obat = Obat.query.filter_by(nama="Obat Dokter Uji").one()
+            self.assertTrue(obat.aktif)
+            self.assertIsNone(obat.kode_kfa)
+            item = ResepItem.query.filter_by(
+                rawat_id=self.rawat_id, obat_id=obat.id
+            ).one()
+            item_id = item.id
+
+        duplicate_response = client.post(
+            f"/rawat-inap/{self.rawat_id}/resep",
+            data=data,
+            follow_redirects=True,
+        )
+        self.assertIn("sudah ada di master", duplicate_response.get_data(as_text=True))
+        with app.app_context():
+            self.assertEqual(
+                Obat.query.filter_by(nama="Obat Dokter Uji").count(),
+                1,
+            )
+            self.assertEqual(
+                ResepItem.query.filter_by(id=item_id).count(),
+                1,
+            )
+
     def test_new_rme_form_has_no_free_text_prescription_field(self):
         response = self.client_as(self.doctor_id).get(
             f"/pasien/{self.pasien_id}/rme/baru"
@@ -235,6 +292,80 @@ class PrescriptionWorkflowTests(unittest.TestCase):
             self.assertEqual(item.satusehat_medication_id, "medication-remote")
             self.assertEqual(item.satusehat_medication_request_id, "request-remote")
             self.assertEqual(item.satusehat_status, "terkirim")
+
+    def test_simulation_records_local_resources_without_network_calls(self):
+        with app.app_context():
+            rawat = db.session.get(RawatInap, self.rawat_id)
+            item = ResepItem(
+                rawat=rawat,
+                obat=db.session.get(Obat, self.obat_id),
+                penulis_id=self.doctor_id,
+                dosis=1,
+                satuan_dosis="tablet",
+                rute="oral",
+                frekuensi=2,
+                jumlah=10,
+            )
+            db.session.add(item)
+            db.session.commit()
+            item_id = item.id
+
+        client = self.client_as(self.doctor_id)
+        with patch("app.get_access_token") as get_token, \
+                patch("app.send_resource") as send_resource:
+            response = client.post(
+                f"/resep/{item_id}/simulasi-satusehat",
+                data={"_csrf": "prescription-test-token"},
+                follow_redirects=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Simulasikan pengiriman (lokal)",
+            response.get_data(as_text=True),
+        )
+        self.assertIn("tidak ada data yang dikirim", response.get_data(as_text=True))
+        get_token.assert_not_called()
+        send_resource.assert_not_called()
+        with app.app_context():
+            item = db.session.get(ResepItem, item_id)
+            self.assertEqual(item.satusehat_status, "simulasi")
+            self.assertTrue(item.satusehat_medication_id.startswith("SIM-MED-"))
+            self.assertTrue(item.satusehat_medication_request_id.startswith("SIM-MREQ-"))
+            self.assertIn("tidak dikirim", item.satusehat_response)
+
+    def test_simulation_does_not_replace_real_satusehat_status(self):
+        with app.app_context():
+            rawat = db.session.get(RawatInap, self.rawat_id)
+            item = ResepItem(
+                rawat=rawat,
+                obat=db.session.get(Obat, self.obat_id),
+                penulis_id=self.doctor_id,
+                dosis=1,
+                satuan_dosis="tablet",
+                rute="oral",
+                frekuensi=2,
+                jumlah=10,
+                satusehat_medication_id="medication-remote",
+                satusehat_medication_request_id="request-remote",
+                satusehat_status="terkirim",
+            )
+            db.session.add(item)
+            db.session.commit()
+            item_id = item.id
+
+        response = self.client_as(self.doctor_id).post(
+            f"/resep/{item_id}/simulasi-satusehat",
+            data={"_csrf": "prescription-test-token"},
+            follow_redirects=True,
+        )
+
+        self.assertIn("simulasi tidak mengubah statusnya", response.get_data(as_text=True))
+        with app.app_context():
+            item = db.session.get(ResepItem, item_id)
+            self.assertEqual(item.satusehat_status, "terkirim")
+            self.assertEqual(item.satusehat_medication_id, "medication-remote")
+            self.assertEqual(item.satusehat_medication_request_id, "request-remote")
 
 
 class AllergyWarningTests(unittest.TestCase):

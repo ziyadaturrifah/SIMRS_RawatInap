@@ -350,25 +350,37 @@ def _lab_datetime(value):
     return value.isoformat() if value.tzinfo else value.strftime("%Y-%m-%dT%H:%M:%S+07:00")
 
 
-def build_medication(obat):
+def build_medication(obat, simulation=False):
     kode_kfa = (getattr(obat, "kode_kfa", None) or "").strip()
-    if not kode_kfa:
+    if not kode_kfa and not simulation:
         raise ValueError("Kode KFA obat belum diisi.")
     if not all((getattr(obat, "nama", None), getattr(obat, "bentuk", None),
                 getattr(obat, "kekuatan", None))):
         raise ValueError("Nama, bentuk, dan kekuatan obat wajib tersedia.")
+    display = f"{obat.nama} {obat.kekuatan}"
+    if kode_kfa:
+        coding = {
+            "system": "http://sys-ids.kemkes.go.id/kfa",
+            "code": kode_kfa,
+            "display": display,
+        }
+    else:
+        obat_id = getattr(obat, "id", None)
+        if not obat_id:
+            raise ValueError("ID lokal obat wajib tersedia untuk simulasi.")
+        coding = {
+            "system": "urn:simrs:medication-catalog",
+            "code": f"obat-{obat_id}",
+            "display": display,
+        }
     return {
         "resourceType": "Medication",
         "meta": {"profile": [
             "https://fhir.kemkes.go.id/r4/StructureDefinition/Medication"
         ]},
         "code": {
-            "coding": [{
-                "system": "http://sys-ids.kemkes.go.id/kfa",
-                "code": kode_kfa,
-                "display": f"{obat.nama} {obat.kekuatan}",
-            }],
-            "text": f"{obat.nama} {obat.kekuatan}",
+            "coding": [coding],
+            "text": display,
         },
         "form": {"text": obat.bentuk},
         "status": "active",

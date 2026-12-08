@@ -1107,10 +1107,34 @@ def resep_baru(id):
         flash("Resep baru hanya bisa dibuat untuk pasien yang sedang dirawat.", "danger")
         return redirect(url_for("rawat_detail", id=id))
 
-    obat = db.session.get(Obat, request.form.get("obat_id", type=int))
-    if not obat or not obat.aktif:
-        flash("Pilih obat aktif dari master obat.", "danger")
+    obat_baru = None
+    mode_obat = request.form.get("mode_obat", "katalog")
+    if mode_obat == "baru":
+        form_obat = request.form.to_dict()
+        form_obat["aktif"] = "1"
+        errors, obat_baru = _baca_obat(form_obat)
+        if not errors:
+            duplikat = Obat.query.filter(
+                func.lower(Obat.nama) == obat_baru["nama"].lower(),
+                func.lower(Obat.bentuk) == obat_baru["bentuk"].lower(),
+                func.lower(Obat.kekuatan) == obat_baru["kekuatan"].lower(),
+            ).first()
+            if duplikat:
+                errors.append("Obat tersebut sudah ada di master; pilih dari katalog.")
+        if errors:
+            for error in errors:
+                flash(error, "danger")
+            return redirect(url_for("rawat_detail", id=id))
+        obat = None
+    elif mode_obat == "katalog":
+        obat = db.session.get(Obat, request.form.get("obat_id", type=int))
+        if not obat or not obat.aktif:
+            flash("Pilih obat aktif dari master obat atau pilih tambah obat baru.", "danger")
+            return redirect(url_for("rawat_detail", id=id))
+    else:
+        flash("Pilih sumber obat yang valid.", "danger")
         return redirect(url_for("rawat_detail", id=id))
+
     try:
         dosis = float(request.form.get("dosis", "").strip().replace(",", "."))
         frekuensi = int(request.form.get("frekuensi", ""))
@@ -1140,6 +1164,10 @@ def resep_baru(id):
     if len(aturan_pakai) > 255:
         flash("Aturan pakai tidak boleh lebih dari 255 karakter.", "danger")
         return redirect(url_for("rawat_detail", id=id))
+    if obat_baru:
+        obat = Obat(**obat_baru)
+        db.session.add(obat)
+        db.session.flush()
     item = ResepItem(
         rawat=rawat,
         obat=obat,
@@ -1153,6 +1181,8 @@ def resep_baru(id):
     )
     db.session.add(item)
     db.session.commit()
+    if obat_baru:
+        flash(f"Obat {obat.nama} ditambahkan ke master.", "success")
     flash(f"Resep {obat.nama} berhasil disimpan.", "success")
     warning = peringatan_alergi_obat(rawat.pasien.alergi, obat)
     if warning:
@@ -1253,6 +1283,11 @@ def resep_kirim_satusehat(id):
         flash("Resep hanya bisa dikirim untuk pasien yang masih dirawat.", "danger")
         return redirect(url_for("rawat_detail", id=rawat.id))
 
+    if item.satusehat_medication_id and item.satusehat_medication_id.startswith("SIM-"):
+        item.satusehat_medication_id = None
+    if (item.satusehat_medication_request_id
+            and item.satusehat_medication_request_id.startswith("SIM-")):
+        item.satusehat_medication_request_id = None
     item.satusehat_dikirim_pada = datetime.now()
     try:
         token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
@@ -1281,6 +1316,50 @@ def resep_kirim_satusehat(id):
         item.satusehat_response = str(exc)[:2000]
         db.session.commit()
         flash(f"Pengiriman resep ke SATUSEHAT gagal: {exc}", "danger")
+    return redirect(url_for("rawat_detail", id=rawat.id))
+
+
+@app.route("/resep/<int:id>/simulasi-satusehat", methods=["POST"])
+@izin_wajib("kirim_resep")
+def resep_simulasi_satusehat(id):
+    item = db.get_or_404(ResepItem, id)
+    rawat = item.rawat
+    if rawat.status != "dirawat":
+        flash("Simulasi resep hanya bisa dilakukan untuk pasien yang masih dirawat.", "danger")
+        return redirect(url_for("rawat_detail", id=rawat.id))
+    if item.satusehat_status in {"terkirim", "sebagian"}:
+        flash(
+            "Resep sudah memiliki pengiriman SATUSEHAT nyata; simulasi tidak mengubah statusnya.",
+            "warning",
+        )
+        return redirect(url_for("rawat_detail", id=rawat.id))
+
+    medication_id = f"SIM-MED-{secrets.token_hex(6)}"
+    medication_request_id = f"SIM-MREQ-{secrets.token_hex(6)}"
+    config = satusehat_config()
+    patient_id = rawat.pasien.satusehat_ihs_id or f"SIM-PATIENT-{rawat.pasien_id}"
+    encounter_id = rawat.satusehat_encounter_id or f"SIM-ENCOUNTER-{rawat.id}"
+    practitioner_id = rawat.dokter.satusehat_ihs_id or f"SIM-PRACTITIONER-{rawat.dokter_id}"
+    organization_id = config["organization_id"] or "SIM-ORGANIZATION"
+    try:
+        build_medication(item.obat, simulation=True)
+        build_medication_request(
+            item, patient_id, encounter_id, practitioner_id, organization_id,
+            medication_id,
+        )
+    except ValueError as exc:
+        flash(f"Simulasi resep gagal: {exc}", "danger")
+        return redirect(url_for("rawat_detail", id=rawat.id))
+
+    item.satusehat_medication_id = medication_id
+    item.satusehat_medication_request_id = medication_request_id
+    item.satusehat_status = "simulasi"
+    item.satusehat_response = (
+        "SIMULASI LOKAL: Medication dan MedicationRequest dibentuk di SIMRS. "
+        "Data tidak dikirim ke SATUSEHAT."
+    )
+    db.session.commit()
+    flash("Simulasi selesai; tidak ada data yang dikirim ke SATUSEHAT.", "success")
     return redirect(url_for("rawat_detail", id=rawat.id))
 
 
