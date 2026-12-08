@@ -1,6 +1,31 @@
 import unittest
+from datetime import datetime
+from types import SimpleNamespace
 
-from satusehat import build_observations
+from satusehat import (
+    build_diagnostic_report,
+    build_lab_observation,
+    build_observations,
+    build_service_request,
+)
+
+
+def buat_order(status="selesai", hasil=14.2):
+    jenis = SimpleNamespace(
+        nama="Hemoglobin",
+        kode_loinc="718-7",
+        satuan="g/dL",
+        nilai_rujukan_min=12,
+        nilai_rujukan_maks=17,
+    )
+    return SimpleNamespace(
+        id=1,
+        jenis_lab=jenis,
+        status=status,
+        hasil=hasil,
+        waktu_order=datetime(2026, 12, 8, 10, 0),
+        waktu_hasil=datetime(2026, 12, 8, 11, 0),
+    )
 
 
 class BuildObservationsTests(unittest.TestCase):
@@ -40,6 +65,48 @@ class BuildObservationsTests(unittest.TestCase):
         data = dict(self.data, tekanan_darah="120-80")
         with self.assertRaises(ValueError):
             self.build(data)
+
+
+class BuildLabResourcesTests(unittest.TestCase):
+    def test_build_service_request_uses_encounter_and_loinc(self):
+        resource = build_service_request(
+            buat_order("menunggu"), "patient-1", "encounter-1",
+            "practitioner-1", "organization-1",
+        )
+
+        self.assertEqual(resource["resourceType"], "ServiceRequest")
+        self.assertEqual(resource["status"], "active")
+        self.assertEqual(resource["subject"]["reference"], "Patient/patient-1")
+        self.assertEqual(resource["encounter"]["reference"], "Encounter/encounter-1")
+        self.assertEqual(resource["code"]["coding"][0]["code"], "718-7")
+
+    def test_build_observation_includes_range_and_service_request(self):
+        resource = build_lab_observation(
+            buat_order(hasil=18), "patient-1", "encounter-1",
+            "practitioner-1", "organization-1", "service-1",
+        )
+
+        self.assertEqual(resource["valueQuantity"]["value"], 18)
+        self.assertEqual(resource["referenceRange"][0]["low"]["value"], 12)
+        self.assertEqual(resource["referenceRange"][0]["high"]["value"], 17)
+        self.assertEqual(resource["basedOn"][0]["reference"], "ServiceRequest/service-1")
+
+    def test_build_diagnostic_report_links_observation(self):
+        resource = build_diagnostic_report(
+            buat_order(), "patient-1", "encounter-1", "observation-1",
+            "service-1", "practitioner-1", "organization-1",
+        )
+
+        self.assertEqual(resource["resourceType"], "DiagnosticReport")
+        self.assertEqual(resource["result"][0]["reference"], "Observation/observation-1")
+        self.assertEqual(resource["basedOn"][0]["reference"], "ServiceRequest/service-1")
+
+    def test_build_observation_requires_saved_result(self):
+        with self.assertRaises(ValueError):
+            build_lab_observation(
+                buat_order(hasil=None), "patient-1", "encounter-1",
+                "practitioner-1", "organization-1", "service-1",
+            )
 
 
 if __name__ == "__main__":

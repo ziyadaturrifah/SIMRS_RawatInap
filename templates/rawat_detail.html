@@ -113,6 +113,68 @@
     {% endif %}
 
     <section class="panel">
+      <h2>Pemeriksaan laboratorium</h2>
+      {% if r.status == 'dirawat' and bisa('order_lab') %}
+      <form method="post" action="{{ url_for('lab_order_baru', id=r.id) }}" class="lab-order-form">
+        {{ csrf() }}
+        <label class="form-label" for="jenisLab">Buat order pemeriksaan</label>
+        <select class="form-select mb-2" id="jenisLab" name="jenis_lab_ids" multiple size="5" required>
+          {% for jenis in jenis_lab %}
+          <option value="{{ jenis.id }}">{{ jenis.nama }} ({{ jenis.kode_loinc }})</option>
+          {% endfor %}
+        </select>
+        <div class="form-text mb-3">Pilih satu atau beberapa pemeriksaan. Rentang rujukan ditampilkan sebagai panduan.</div>
+        <button class="btn btn-primary">Buat order lab</button>
+      </form>
+      {% endif %}
+      {% for order in r.order_lab %}
+      <article class="lab-order">
+        <div class="lab-order-heading">
+          <div>
+            <strong>{{ order.jenis_lab.nama }}</strong>
+            <small class="d-block text-muted">LOINC {{ order.jenis_lab.kode_loinc }} · Dipesan {{ order.waktu_order|tglwaktu }} oleh {{ order.pemesan.nama }}</small>
+          </div>
+          {% if order.status == 'selesai' %}<span class="pill pill-pulang">Selesai</span>{% else %}<span class="pill pill-rawat">Menunggu hasil</span>{% endif %}
+        </div>
+        <p class="lab-reference">Nilai rujukan: {{ order.jenis_lab.nilai_rujukan_min }}–{{ order.jenis_lab.nilai_rujukan_maks }} {{ order.jenis_lab.satuan }}</p>
+        {% if order.status == 'selesai' %}
+        <p class="lab-result">
+          Hasil: <strong>{{ order.hasil|string|replace('.', ',') }} {{ order.jenis_lab.satuan }}</strong>
+          {% if order.abnormal %}<span class="lab-abnormal">Di luar rentang normal</span>{% endif %}
+        </p>
+        <small class="text-muted">Diisi {{ order.waktu_hasil|tglwaktu }} oleh {{ order.pengisi.nama }}</small>
+        {% elif bisa('isi_hasil_lab') %}
+        <form method="post" action="{{ url_for('lab_hasil_simpan', id=order.id) }}" class="lab-result-form">
+          {{ csrf() }}
+          <label class="form-label" for="hasil-{{ order.id }}">Hasil ({{ order.jenis_lab.satuan }})</label>
+          <input class="form-control" id="hasil-{{ order.id }}" name="hasil" type="number" step="any" required>
+          <button class="btn btn-primary">Simpan hasil</button>
+        </form>
+        {% else %}
+        <p class="lab-reference mb-0">Hasil belum diisi.</p>
+        {% endif %}
+        {% if bisa('kirim_lab') %}
+        {% set siap_kirim_lab = not mode_simulasi and r.satusehat_encounter_id and not r.satusehat_encounter_id.startswith('SIM-') and r.pasien.satusehat_ihs_id and r.dokter.satusehat_ihs_id %}
+        <form method="post" action="{{ url_for('lab_kirim_satusehat', id=order.id) }}" class="lab-send-form">
+          {{ csrf() }}
+          <button class="btn btn-outline-primary btn-sm" {% if not siap_kirim_lab %}disabled{% endif %}>
+            {% if order.satusehat_status == 'terkirim' %}Perbarui di SATUSEHAT{% else %}Kirim ke SATUSEHAT{% endif %}
+          </button>
+          {% if order.satusehat_status != 'belum dikirim' %}<small class="text-muted">{{ order.satusehat_status }}{% if order.satusehat_dikirim_pada %}, {{ order.satusehat_dikirim_pada|tglwaktu }}{% endif %}</small>{% endif %}
+          {% if order.satusehat_response %}<small class="d-block text-danger">{{ order.satusehat_response }}</small>{% endif %}
+        </form>
+        {% endif %}
+      </article>
+      {% else %}
+      {% if r.status == 'dirawat' and bisa('order_lab') %}
+      <p class="empty mt-3 mb-0">Belum ada order laboratorium untuk perawatan ini.</p>
+      {% else %}
+      <p class="empty mb-0">Belum ada pemeriksaan laboratorium yang tersimpan.</p>
+      {% endif %}
+      {% endfor %}
+    </section>
+
+    <section class="panel">
       <h2>Perkembangan pasien</h2>
       {% for c in r.catatan %}
       <article class="note">

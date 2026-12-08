@@ -2,7 +2,7 @@
 -- Cara pakai: phpMyAdmin > tab Import > pilih file ini > Import.
 -- Aplikasi (python app.py) juga membuat database dan isi yang sama secara otomatis.
 -- Isi: 30 pasien, 30 dokter (12 spesialis + dokter umum), 16 kamar / 40 bed,
---      26 rawat inap (20 dirawat, 6 pulang), 44 catatan RME.
+--      26 rawat inap (20 dirawat, 6 pulang), 44 catatan RME, dan 18 jenis lab.
 
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
@@ -10,9 +10,11 @@ CREATE DATABASE IF NOT EXISTS `simrs_rawat_inap` CHARACTER SET utf8mb4 COLLATE u
 USE `simrs_rawat_inap`;
 
 DROP TABLE IF EXISTS `rme`;
+DROP TABLE IF EXISTS `order_lab`;
 DROP TABLE IF EXISTS `riwayat_bed`;
 DROP TABLE IF EXISTS `catatan`;
 DROP TABLE IF EXISTS `rawat_inap`;
+DROP TABLE IF EXISTS `jenis_lab`;
 DROP TABLE IF EXISTS `bed`;
 DROP TABLE IF EXISTS `user`;
 DROP TABLE IF EXISTS `pasien`;
@@ -87,6 +89,41 @@ CREATE TABLE rawat_inap (
 	FOREIGN KEY(dokter_id) REFERENCES dokter (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE jenis_lab (
+	id INTEGER NOT NULL AUTO_INCREMENT,
+	nama VARCHAR(100) NOT NULL,
+	kode_loinc VARCHAR(20) NOT NULL,
+	satuan VARCHAR(30) NOT NULL,
+	nilai_rujukan_min FLOAT,
+	nilai_rujukan_maks FLOAT,
+	PRIMARY KEY (id),
+	UNIQUE (nama),
+	UNIQUE (kode_loinc)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE order_lab (
+	id INTEGER NOT NULL AUTO_INCREMENT,
+	rawat_id INTEGER NOT NULL,
+	jenis_lab_id INTEGER NOT NULL,
+	pemesan_id INTEGER NOT NULL,
+	pengisi_id INTEGER,
+	waktu_order DATETIME NOT NULL,
+	status VARCHAR(20) NOT NULL,
+	hasil FLOAT,
+	waktu_hasil DATETIME,
+	satusehat_service_request_id VARCHAR(64),
+	satusehat_observation_id VARCHAR(64),
+	satusehat_diagnostic_report_id VARCHAR(64),
+	satusehat_status VARCHAR(20) NOT NULL DEFAULT 'belum dikirim',
+	satusehat_dikirim_pada DATETIME,
+	satusehat_response TEXT,
+	PRIMARY KEY (id),
+	FOREIGN KEY(rawat_id) REFERENCES rawat_inap (id),
+	FOREIGN KEY(jenis_lab_id) REFERENCES jenis_lab (id),
+	FOREIGN KEY(pemesan_id) REFERENCES user (id),
+	FOREIGN KEY(pengisi_id) REFERENCES user (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE catatan (
 	id INTEGER NOT NULL AUTO_INCREMENT, 
 	rawat_id INTEGER NOT NULL, 
@@ -142,6 +179,27 @@ CREATE TABLE rme (
 	FOREIGN KEY(dokter_id) REFERENCES dokter (id), 
 	FOREIGN KEY(penulis_id) REFERENCES user (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO jenis_lab
+	(id, nama, kode_loinc, satuan, nilai_rujukan_min, nilai_rujukan_maks) VALUES
+(1, 'Hemoglobin', '718-7', 'g/dL', 12, 17),
+(2, 'Leukosit', '6690-2', '10*3/uL', 4, 10),
+(3, 'Trombosit', '777-3', '10*3/uL', 150, 400),
+(4, 'Glukosa darah sewaktu', '2345-7', 'mg/dL', 70, 140),
+(5, 'Ureum', '3094-0', 'mg/dL', 10, 50),
+(6, 'Kreatinin', '2160-0', 'mg/dL', 0.6, 1.3),
+(7, 'Natrium', '2951-2', 'mmol/L', 135, 145),
+(8, 'Kalium', '2823-3', 'mmol/L', 3.5, 5.1),
+(9, 'Klorida', '2075-0', 'mmol/L', 98, 107),
+(10, 'Hematokrit', '4544-3', '%', 36, 50),
+(11, 'Eritrosit', '789-8', '10*6/uL', 4, 5.5),
+(12, 'CRP', '1988-5', 'mg/L', 0, 5),
+(13, 'AST (SGOT)', '1920-8', 'U/L', 5, 40),
+(14, 'ALT (SGPT)', '1742-6', 'U/L', 7, 56),
+(15, 'Bilirubin total', '1975-2', 'mg/dL', 0.1, 1.2),
+(16, 'HbA1c', '4548-4', '%', 4, 5.6),
+(17, 'Kalsium', '17861-6', 'mg/dL', 8.5, 10.5),
+(18, 'Kolesterol total', '2093-3', 'mg/dL', 0, 200);
 
 INSERT INTO `dokter` (`id`, `nama`, `spesialis`) VALUES
 (1, 'dr. Andi Prasetyo, Sp.PD', 'Penyakit Dalam'),

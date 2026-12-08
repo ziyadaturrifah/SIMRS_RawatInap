@@ -1470,6 +1470,63 @@ textarea.form-control {
   font-weight: 600;
 }
 
+/* Laboratorium */
+.lab-order-form {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.lab-order {
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.lab-order-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.8rem;
+}
+
+.lab-order-heading strong,
+.lab-result strong {
+  color: var(--deep-navy);
+}
+
+.lab-reference,
+.lab-result {
+  margin: 0.55rem 0 0;
+  color: var(--muted);
+}
+
+.lab-result-form,
+.lab-send-form {
+  display: flex;
+  align-items: end;
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+}
+
+.lab-result-form .form-label {
+  margin-bottom: 0;
+  white-space: nowrap;
+}
+
+.lab-result-form .form-control {
+  max-width: 12rem;
+}
+
+.lab-abnormal {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(192, 185, 221, 0.35);
+  color: #742d58;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
 /* Catatan */
 .note {
   padding: 0.9rem 0;
@@ -1816,6 +1873,16 @@ textarea.form-control {
   }
   .panel.p-0 {
     padding: 0;
+  }
+  .lab-result-form,
+  .lab-send-form {
+    align-items: stretch;
+    flex-wrap: wrap;
+  }
+  .lab-result-form .form-control {
+    flex: 1;
+    min-width: 7rem;
+    max-width: none;
   }
   .filters .form-control {
     flex-basis: 100%;

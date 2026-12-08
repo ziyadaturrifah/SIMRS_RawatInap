@@ -1,6 +1,7 @@
 """FHIR Observation construction and SATUSEHAT transport helpers."""
 import json
 import os
+from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -340,3 +341,162 @@ def send_resource(resource, base_url, access_token, resource_id=None, timeout=20
         return exc.code, {"error": body[:2000]}
     except (URLError, TimeoutError) as exc:
         return None, {"error": str(getattr(exc, "reason", exc))}
+
+
+def _lab_datetime(value):
+    if not isinstance(value, datetime):
+        raise ValueError("Waktu resource laboratorium tidak valid.")
+    return value.isoformat() if value.tzinfo else value.strftime("%Y-%m-%dT%H:%M:%S+07:00")
+
+
+def _lab_code(order_lab):
+    return {
+        "coding": [{
+            "system": "http://loinc.org",
+            "code": order_lab.jenis_lab.kode_loinc,
+            "display": order_lab.jenis_lab.nama,
+        }],
+        "text": order_lab.jenis_lab.nama,
+    }
+
+
+def _lab_references(order_lab, patient_ihs_id, encounter_id,
+                    practitioner_id, organization_id):
+    references = {
+        "Patient": patient_ihs_id,
+        "Encounter": encounter_id,
+        "Practitioner": practitioner_id,
+        "Organization": organization_id,
+    }
+    missing = [name for name, value in references.items() if not value]
+    if missing:
+        raise ValueError("Referensi SATUSEHAT belum lengkap: " + ", ".join(missing) + ".")
+    if not order_lab.jenis_lab.kode_loinc:
+        raise ValueError("Kode LOINC pemeriksaan laboratorium belum diisi.")
+    return {
+        "subject": {"reference": f"Patient/{patient_ihs_id}"},
+        "encounter": {"reference": f"Encounter/{encounter_id}"},
+        "practitioner": {"reference": f"Practitioner/{practitioner_id}"},
+        "organization": {"reference": f"Organization/{organization_id}"},
+    }
+
+
+def build_service_request(order_lab, patient_ihs_id, encounter_id,
+                          practitioner_id, organization_id):
+    refs = _lab_references(
+        order_lab, patient_ihs_id, encounter_id, practitioner_id, organization_id
+    )
+    return {
+        "resourceType": "ServiceRequest",
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/servicerequest/{organization_id}",
+            "value": f"lab-{order_lab.id}",
+        }],
+        "status": "completed" if order_lab.status == "selesai" else "active",
+        "intent": "order",
+        "category": [{
+            "coding": [{
+                "system": "http://snomed.info/sct",
+                "code": "108252007",
+                "display": "Laboratory procedure",
+            }],
+        }],
+        "code": _lab_code(order_lab),
+        "subject": refs["subject"],
+        "encounter": refs["encounter"],
+        "authoredOn": _lab_datetime(order_lab.waktu_order),
+        "requester": refs["practitioner"],
+        "performer": [refs["organization"]],
+    }
+
+
+def build_lab_observation(order_lab, patient_ihs_id, encounter_id,
+                          practitioner_id, organization_id, service_request_id):
+    if order_lab.hasil is None or order_lab.waktu_hasil is None:
+        raise ValueError("Hasil dan waktu hasil harus tersedia untuk membuat Observation.")
+    if not service_request_id:
+        raise ValueError("ServiceRequest harus terkirim sebelum Observation.")
+    refs = _lab_references(
+        order_lab, patient_ihs_id, encounter_id, practitioner_id, organization_id
+    )
+    jenis = order_lab.jenis_lab
+    resource = {
+        "resourceType": "Observation",
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/observation/{organization_id}",
+            "value": f"lab-{order_lab.id}-{jenis.kode_loinc}",
+        }],
+        "status": "final",
+        "category": [{
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/observation-category",
+                "code": "laboratory",
+                "display": "Laboratory",
+            }],
+        }],
+        "code": _lab_code(order_lab),
+        "subject": refs["subject"],
+        "encounter": refs["encounter"],
+        "basedOn": [{"reference": f"ServiceRequest/{service_request_id}"}],
+        "effectiveDateTime": _lab_datetime(order_lab.waktu_hasil),
+        "issued": _lab_datetime(order_lab.waktu_hasil),
+        "performer": [refs["practitioner"], refs["organization"]],
+        "valueQuantity": {
+            "value": order_lab.hasil,
+            "unit": jenis.satuan,
+            "system": "http://unitsofmeasure.org",
+            "code": jenis.satuan,
+        },
+    }
+    low, high = jenis.nilai_rujukan_min, jenis.nilai_rujukan_maks
+    if low is not None or high is not None:
+        reference_range = {}
+        if low is not None:
+            reference_range["low"] = {
+                "value": low, "unit": jenis.satuan,
+                "system": "http://unitsofmeasure.org", "code": jenis.satuan,
+            }
+        if high is not None:
+            reference_range["high"] = {
+                "value": high, "unit": jenis.satuan,
+                "system": "http://unitsofmeasure.org", "code": jenis.satuan,
+            }
+        resource["referenceRange"] = [reference_range]
+    return resource
+
+
+def build_diagnostic_report(order_lab, patient_ihs_id, encounter_id,
+                            observation_id, service_request_id,
+                            practitioner_id, organization_id):
+    if order_lab.hasil is None or order_lab.waktu_hasil is None:
+        raise ValueError("Hasil dan waktu hasil harus tersedia untuk membuat DiagnosticReport.")
+    if not observation_id or not service_request_id:
+        raise ValueError("Observation dan ServiceRequest harus terkirim sebelum DiagnosticReport.")
+    refs = _lab_references(
+        order_lab, patient_ihs_id, encounter_id, practitioner_id, organization_id
+    )
+    waktu_hasil = _lab_datetime(order_lab.waktu_hasil)
+    return {
+        "resourceType": "DiagnosticReport",
+        "identifier": [{
+            "system": f"http://sys-ids.kemkes.go.id/diagnostic/{organization_id}",
+            "value": f"lab-{order_lab.id}-{order_lab.jenis_lab.kode_loinc}",
+        }],
+        "status": "final",
+        "category": [{
+            "coding": [{
+                "system": "http://terminology.hl7.org/CodeSystem/v2-0074",
+                "code": "LAB",
+                "display": "Laboratory",
+            }],
+        }],
+        "code": _lab_code(order_lab),
+        "subject": refs["subject"],
+        "encounter": refs["encounter"],
+        "basedOn": [{"reference": f"ServiceRequest/{service_request_id}"}],
+        "effectiveDateTime": waktu_hasil,
+        "issued": waktu_hasil,
+        "performer": [refs["organization"]],
+        "resultsInterpreter": [refs["practitioner"]],
+        "result": [{"reference": f"Observation/{observation_id}"}],
+    }
