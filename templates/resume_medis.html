@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}Resume Medis Pulang - {{ r.pasien.nama }}{% endblock %}
+{% block header %}
+<div class="no-print">
+  <h1>Resume Medis Pulang</h1>
+  <p class="sub">{{ r.no_rawat }} · <a href="{{ url_for('pasien_detail', id=r.pasien_id) }}">{{ r.pasien.nama }} ({{ r.pasien.no_rm }})</a></p>
+</div>
+<div class="head-actions no-print">
+  <a class="btn btn-outline-secondary" href="{{ url_for('rawat_detail', id=r.id) }}">← Detail rawat inap</a>
+  <button type="button" class="btn btn-primary" onclick="window.print()">Cetak Resume Medis</button>
+</div>
+{% endblock %}
+{% block content %}
+<div class="row g-3 mb-4 no-print">
+  {% if bisa('buat_resume') %}
+  <div class="col-lg-6">
+    <form method="post" action="{{ url_for('rawat_resume', id=r.id) }}" class="panel h-100 mb-0">
+      {{ csrf() }}
+      <h2>Perbarui Ringkasan &amp; Instruksi Pulang (Dokter)</h2>
+      <p class="panel-caption mb-2">Catatan kondisi pasien saat keluar, jadwal kontrol poli, serta edukasi pulang.</p>
+      <textarea class="form-control mb-3" name="ringkasan_pulang" rows="3" placeholder="Contoh: Kondisi klinis membaik, bebas demam 48 jam. Kontrol poli penyakit dalam 7 hari lagi.">{{ r.ringkasan_pulang or '' }}</textarea>
+      <button class="btn btn-outline-primary btn-sm">Simpan ringkasan pulang</button>
+    </form>
+  </div>
+  {% endif %}
+  <div class="{{ 'col-lg-6' if bisa('buat_resume') else 'col-12' }}">
+    <section class="panel h-100 mb-0">
+      <h2>Dokumen SATUSEHAT (Composition — LOINC 18842-5)</h2>
+      {% set st = r.satusehat_composition_status or 'belum dikirim' %}
+      <p class="mb-1">
+        Status: <strong>{{ st }}</strong>
+        {% if mode_simulasi %}<span class="badge text-bg-light border ms-1">Mode Simulasi</span>{% endif %}
+        {% if r.satusehat_composition_dikirim_pada %}<small class="text-muted"> · {{ r.satusehat_composition_dikirim_pada|tglwaktu }}</small>{% endif %}
+      </p>
+      {% if r.satusehat_composition_id %}<p class="small mb-1">ID Composition: <code>{{ r.satusehat_composition_id }}</code></p>{% endif %}
+      {% if r.satusehat_composition_response %}<p class="small text-muted mb-2">{{ r.satusehat_composition_response }}</p>{% endif %}
+      {% if bisa('buat_resume') %}
+      <form method="post" action="{{ url_for('rawat_resume_kirim_satusehat', id=r.id) }}" class="mb-2">
+        {{ csrf() }}
+        <button class="btn btn-primary btn-sm">
+          {% if mode_simulasi %}
+            {{ 'Catat Composition (simulasi)' if not r.satusehat_composition_id else 'Perbarui Composition (simulasi)' }}
+          {% else %}
+            {{ 'Kirim Resume ke SATUSEHAT' if not r.satusehat_composition_id else 'Kirim Ulang ke SATUSEHAT' }}
+          {% endif %}
+        </button>
+      </form>
+      {% endif %}
+      <details class="mt-2">
+        <summary class="small fw-semibold">Lihat payload FHIR Composition (Discharge Summary)</summary>
+        {% if comp_json %}
+        <pre class="small mt-2 mb-0" style="max-height:240px;overflow:auto;background:#f4f7fb;border-radius:8px;padding:10px">{{ comp_json }}</pre>
+        {% else %}
+        <p class="small text-danger mt-2 mb-0">{{ comp_err }}</p>
+        {% endif %}
+      </details>
+    </section>
+  </div>
+</div>
+
+<article class="panel resume-sheet">
+  <header class="resume-kop">
+    <div>
+      <strong class="resume-rs">INSTALASI RAWAT INAP — SIMRS RUMAH SAKIT</strong>
+      <p class="mb-0 text-muted small">Dokumen Rekam Medis Elektronik · Standar Interoperabilitas SATUSEHAT (LOINC 18842-5)</p>
+    </div>
+    <div class="text-md-end">
+      <h2 class="resume-judul mb-0">RESUME MEDIS PULANG</h2>
+      <small class="text-muted">No. Dokumen: RESUME-{{ r.no_rawat }}</small>
+    </div>
+  </header>
+
+  <section class="resume-meta">
+    <div class="row g-2">
+      <div class="col-md-6">
+        <dl class="facts">
+          <dt>Nama pasien</dt><dd>{{ r.pasien.nama }}</dd>
+          <dt>No. Rekam Medis</dt><dd>{{ r.pasien.no_rm }}</dd>
+          <dt>Tgl lahir / umur</dt><dd>{{ r.pasien.tgl_lahir|tgl }} ({{ r.pasien.umur }} tahun, {{ 'Laki-laki' if r.pasien.jenis_kelamin == 'L' else 'Perempuan' }})</dd>
+          <dt>Gol. darah / Penjamin</dt><dd>{{ r.pasien.gol_darah }} / {{ r.pasien.penjamin }}</dd>
+          <dt>Alamat</dt><dd>{{ r.pasien.alamat or '-' }}</dd>
+        </dl>
+      </div>
+      <div class="col-md-6">
+        <dl class="facts">
+          <dt>No. Rawat Inap</dt><dd>{{ r.no_rawat }}</dd>
+          <dt>Ruang / Kamar terakhir</dt><dd>{{ r.riwayat_bed[-1].bed.label }} ({{ r.riwayat_bed[-1].bed.kamar.kelas }})</dd>
+          <dt>Tanggal masuk</dt><dd>{{ r.tgl_masuk|tglwaktu }}</dd>
+          <dt>Tanggal pulang</dt><dd>{{ r.tgl_keluar|tglwaktu }} ({{ r.lama_rawat }} hari)</dd>
+          <dt>Cara keluar</dt><dd>{{ r.cara_pulang or '-' }}</dd>
+        </dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="resume-sec">
+    <h3>1. Riwayat Alergi</h3>
+    {% if r.pasien.alergi_items %}
+    <ul class="mb-0">
+      {% for a in r.pasien.alergi_items %}
+      <li><strong>{{ a.zat }}</strong> ({{ a.label_kategori }}){% if a.reaksi %} — Reaksi: {{ a.reaksi }}{% endif %} · Keparahan: <strong>{{ a.label_keparahan }}</strong>{% if a.kode_zat %} <small class="text-muted">[{{ a.kode_zat }}]</small>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="mb-0">{{ r.pasien.alergi or 'Tidak ada riwayat alergi obat/makanan yang tercatat.' }}</p>
+    {% endif %}
+  </section>
+
+  <section class="resume-sec">
+    <h3>2. Diagnosis (ICD-10)</h3>
+    <table class="table table-sm mb-0">
+      <thead>
+        <tr><th style="width:22%">Jenis</th><th style="width:16%">Kode ICD-10</th><th>Diagnosis</th></tr>
+      </thead>
+      <tbody>
+        {% for dx in resume.diagnosis %}
+        <tr>
+          <td>{{ dx.peran }}</td>
+          <td>{% if dx.kode %}<span class="chip">{{ dx.kode }}</span>{% else %}-{% endif %}</td>
+          <td><strong>{{ dx.nama }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <section class="resume-sec">
+    <h3>3. Ringkasan Pemeriksaan Fisik &amp; Penunjang</h3>
+    {% if resume.vital_akhir %}
+    {% set v = resume.vital_akhir %}
+    <p class="mb-1">
+      <strong>Tanda vital:</strong>
+      TD {{ v.tekanan_darah or '-' }} mmHg ·
+      Nadi {{ v.nadi or '-' }} x/menit ·
+      Suhu {{ (v.suhu|string|replace('.', ',') + ' °C') if v.suhu else '-' }} ·
+      RR {{ v.respirasi or '-' }} x/menit ·
+      SpO2 {{ (v.spo2|string + '%') if v.spo2 else '-' }}
+    </p>
+    {% if v.pemeriksaan %}<p class="mb-1"><strong>Pemeriksaan fisik:</strong> {{ v.pemeriksaan }}</p>{% endif %}
+    {% endif %}
+    {% if resume.lab_selesai %}
+    <p class="mb-0">
+      <strong>Hasil laboratorium:</strong>
+      {% for o in resume.lab_selesai %}
+        {{ o.jenis_lab.nama }}: <strong>{{ o.hasil|string|replace('.', ',') }} {{ o.jenis_lab.satuan }}</strong>{% if o.abnormal %} (abnormal){% endif %}{% if not loop.last %}; {% endif %}
+      {% endfor %}
+    </p>
+    {% elif not resume.vital_akhir %}
+    <p class="mb-0">Tidak ada catatan pemeriksaan penunjang tambahan.</p>
+    {% endif %}
+  </section>
+
+  <section class="resume-sec">
+    <h3>4. Tindakan dan Prosedur Medis</h3>
+    {% if resume.tindakan %}
+    <ul class="mb-0">{% for t in resume.tindakan %}<li>{{ t }}</li>{% endfor %}</ul>
+    {% else %}
+    <p class="mb-0">Tidak ada tindakan operatif / prosedur khusus selama perawatan.</p>
+    {% endif %}
+  </section>
+
+  <section class="resume-sec">
+    <h3>5. Ringkasan Pulang &amp; Instruksi Tindak Lanjut</h3>
+    <p class="mb-1"><strong>Keadaan / cara keluar:</strong> {{ r.cara_pulang or '-' }}</p>
+    <p class="mb-1"><strong>Ringkasan pulang:</strong> {{ resume.ringkasan_pulang or '-' }}</p>
+    {% if resume.rencana %}
+    <p class="mb-0"><strong>Rencana tindak lanjut &amp; edukasi:</strong> {{ resume.rencana|join('; ') }}</p>
+    {% endif %}
+  </section>
+
+  <section class="resume-sec">
+    <h3>6. Terapi Obat Selama Dirawat &amp; Obat Pulang</h3>
+    {% if resume.obat_pulang %}
+    <ol class="mb-0">
+      {% for o in resume.obat_pulang %}<li>{{ o.teks }}</li>{% endfor %}
+    </ol>
+    {% else %}
+    <p class="mb-0">Tidak ada resep obat pulang yang tercatat.</p>
+    {% endif %}
+  </section>
+
+  <footer class="resume-ttd">
+    <div>
+      <small class="text-muted d-block">Dicetak dari SIMRS Rawat Inap</small>
+      <small class="text-muted">Pasien / Keluarga telah menerima penjelasan isi resume medis pulang.</small>
+    </div>
+    <div class="resume-ttd-box">
+      <span class="d-block small text-muted">Dokter Penanggung Jawab Pelayanan (DPJP)</span>
+      <div class="resume-ttd-space"></div>
+      <strong>{{ r.dokter.nama }}</strong>
+      <small class="d-block text-muted">{{ r.dokter.spesialis }}</small>
+    </div>
+  </footer>
+</article>
+{% endblock %}

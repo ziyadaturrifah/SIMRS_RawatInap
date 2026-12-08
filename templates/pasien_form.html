@@ -25,8 +25,49 @@
       <select class="form-select" id="pj" name="penjamin">{% for p in PENJAMIN %}<option {{ 'selected' if form.get('penjamin') == p }}>{{ p }}</option>{% endfor %}</select></div>
     <div class="col-12"><label class="form-label" for="alamat">Alamat</label>
       <textarea class="form-control" id="alamat" name="alamat" rows="2">{{ form.get('alamat','') or '' }}</textarea></div>
-    <div class="col-12"><label class="form-label" for="alergi">Alergi (data RME)</label>
-      <input class="form-control" id="alergi" name="alergi" maxlength="255" placeholder="Contoh: alergi penisilin, atau tidak ada alergi" value="{{ form.get('alergi','') or '' }}"></div>
+
+    {% if not pasien %}
+    <div class="col-12">
+      <div class="border rounded p-3 bg-light">
+        <h2 class="h6 mb-2">Alergi awal terstruktur <span class="text-muted fw-normal">(opsional, bisa ditambah lagi di detail pasien)</span></h2>
+        <div class="row g-2">
+          <div class="col-md-5">
+            <label class="form-label" for="alergiZat">Zat pemicu alergi</label>
+            <input class="form-control" id="alergiZat" name="alergi_zat" list="daftarAlergen" maxlength="120" value="{{ form.get('alergi_zat','') }}" placeholder="Pilih atau ketik (mis. Penisilin, Udang)">
+            <datalist id="daftarAlergen">
+              {% for z, kat, sis, kode, disp in KATALOG_ALERGEN %}
+              <option value="{{ z }}" data-kat="{{ kat }}" data-kode="{{ kode }}">{{ disp }} (SNOMED {{ kode }})</option>
+              {% endfor %}
+            </datalist>
+          </div>
+          <div class="col-6 col-md-3">
+            <label class="form-label" for="alergiKat">Kategori</label>
+            <select class="form-select" id="alergiKat" name="alergi_kategori">
+              {% for kode_k, label_k in KATEGORI_ALERGI %}<option value="{{ kode_k }}">{{ label_k }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="alergiParah">Keparahan</label>
+            <select class="form-select" id="alergiParah" name="alergi_keparahan">
+              {% for kode_p, label_p in KEPARAHAN_ALERGI %}<option value="{{ kode_p }}" {{ 'selected' if kode_p == 'sedang' }}>{{ label_p }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="alergiReaksi">Reaksi yang timbul</label>
+            <input class="form-control" id="alergiReaksi" name="alergi_reaksi" maxlength="160" value="{{ form.get('alergi_reaksi','') }}" placeholder="Contoh: Ruam kulit, gatal, sesak napas">
+          </div>
+        </div>
+      </div>
+    </div>
+    {% else %}
+    <div class="col-12">
+      <div class="alert alert-info py-2 mb-0">
+        <strong>Data alergi terstruktur:</strong> {{ pasien.teks_alergi or 'Belum ada alergi tercatat' }}.
+        Kelola daftar zat, reaksi, dan tingkat keparahan di <a href="{{ url_for('pasien_detail', id=pasien.id) }}#panelAlergi">halaman detail pasien</a>.
+      </div>
+    </div>
+    {% endif %}
+
     <div class="col-12"><label class="form-label" for="riwayat">Riwayat penyakit dahulu (data RME)</label>
       <textarea class="form-control" id="riwayat" name="riwayat_penyakit" rows="2">{{ form.get('riwayat_penyakit','') or '' }}</textarea></div>
     <div class="col-12"><label class="form-label" for="ihs">IHS Number SATUSEHAT</label>
@@ -38,7 +79,7 @@
   </div>
   <div class="form-actions">
     <button class="btn btn-primary">Simpan pasien</button>
-    <a class="btn btn-link" href="{{ url_for('pasien_list') }}">Batal</a>
+    <a class="btn btn-link" href="{{ url_for('pasien_detail', id=pasien.id) if pasien else url_for('pasien_list') }}">Batal</a>
   </div>
 </form>
 {% if pasien and not pasien.satusehat_ihs_id %}<form id="ihsSimulasi" method="post" action="{{ url_for('pasien_ihs_simulasi', id=pasien.id) }}">{{ csrf() }}</form>{% endif %}

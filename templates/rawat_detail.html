@@ -8,6 +8,9 @@
 </div>
 <div class="head-actions">
   <a class="btn btn-outline-secondary" href="{{ url_for('rme_pasien', id=r.pasien_id) }}">Rekam medis</a>
+{% if r.status == 'pulang' and bisa('lihat_resume') %}
+  <a class="btn btn-primary" href="{{ url_for('rawat_resume', id=r.id) }}">Resume Medis Pulang</a>
+{% endif %}
 {% if r.status == 'dirawat' %}
   {% if bisa('tulis_rme') %}<a class="btn btn-outline-secondary" href="{{ url_for('rme_baru', id=r.pasien_id, rawat_id=r.id) }}">Catat RME</a>{% endif %}
   {% if bisa('pindah_kamar') %}<button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalPindah">Pindah kamar</button>{% endif %}
@@ -36,6 +39,11 @@
         <dt>Lama rawat</dt><dd>{{ r.lama_rawat }} hari</dd>
         <dt>{{ 'Total biaya kamar' if r.status == 'pulang' else 'Biaya kamar sementara' }}</dt><dd class="money">{{ r.biaya_kamar|rupiah }}</dd>
       </dl>
+      {% if r.status == 'pulang' and bisa('lihat_resume') %}
+      <div class="mt-3 pt-3 border-top">
+        <a class="btn btn-outline-primary btn-sm w-100" href="{{ url_for('rawat_resume', id=r.id) }}">Buka &amp; Cetak Resume Medis Pulang</a>
+      </div>
+      {% endif %}
     </section>
     <section class="panel" id="panelKunjungan">
       <h2>Kunjungan SATUSEHAT</h2>

@@ -28,9 +28,14 @@ from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 from bidang import KONDISI_LAINNYA, KONDISI_PER_BIDANG, bidang_kondisi, bidang_sesuai, gabung_diagnosa
 from data_dummy import PASIEN_DUMMY
-from satusehat import (build_encounter, build_observations, get_access_token, satusehat_config,
-                       build_diagnostic_report, build_lab_observation, build_service_request,
-                       build_medication, build_medication_request,
+from katalog_klinis import (KATALOG_ALERGEN, KATEGORI_ALERGI, KEPARAHAN_ALERGI,
+                            MASTER_ICD10_SEED, SISTEM_KFA, SISTEM_SNOMED,
+                            urai_teks_alergi_lama)
+from satusehat import (build_allergy, build_composition, build_condition,
+                       build_diagnostic_report, build_encounter, build_lab_observation,
+                       build_medication, build_medication_request, build_observations,
+                       build_service_request, get_access_token, satusehat_config,
+                       send_allergy, send_composition, send_condition,
                        send_observation, send_resource)
 
 def tentukan_database():
@@ -97,25 +102,7 @@ RUTE_OBAT = [
 CARA_PULANG = ["Sembuh", "Membaik", "Dirujuk",
                "Pulang atas permintaan sendiri", "Meninggal"]
 JENIS_RME = ["Rawat inap", "Rawat jalan", "IGD"]
-ICD10 = [
-    ("A01.0", "Demam tifoid"), ("A09", "Gastroenteritis dan kolitis"),
-    ("A91", "Demam berdarah dengue"), ("E11.9", "Diabetes melitus tipe 2"),
-    ("I10", "Hipertensi esensial"), ("I21.9", "Infark miokard akut"),
-    ("I50.0", "Gagal jantung kongestif"), ("J06.9", "Infeksi saluran napas atas akut"),
-    ("J18.9", "Pneumonia"), ("K29.7", "Gastritis"), ("K30", "Dispepsia"),
-    ("K35.8", "Apendisitis akut"), ("L30.9", "Dermatitis"), ("N39.0", "Infeksi saluran kemih"),
-    ("O82", "Persalinan dengan seksio sesarea"), ("R50.9", "Demam tidak spesifik"),
-    ("R51", "Sakit kepala"), ("S82.2", "Fraktur tulang tibia"), ("D64.9", "Anemia"),
-    ("J45.9", "Asma"), ("K21.9", "Penyakit refluks gastroesofagus"),
-    ("A15.0", "Tuberkulosis paru"), ("I63.9", "Stroke iskemik"), ("K74.6", "Sirosis hati"),
-    ("J44.1", "PPOK eksaserbasi akut"), ("R56.0", "Kejang demam"), ("J18.0", "Bronkopneumonia"),
-    ("N40", "Hiperplasia prostat"), ("O14.1", "Preeklampsia berat"), ("O80", "Persalinan spontan"),
-    ("K80.2", "Kolelitiasis"), ("K40.9", "Hernia inguinalis"), ("S06.0", "Komosio serebri / cedera kepala"),
-    ("N18.5", "Penyakit ginjal kronik stadium 5"), ("N20.0", "Batu ginjal"), ("L03.1", "Selulitis tungkai"),
-    ("G43.9", "Migren"), ("B36.0", "Pityriasis versicolor"), ("S93.4", "Sprain pergelangan kaki"),
-    ("S01.4", "Luka robek pipi/temporal"), ("Z34.0", "Pemeriksaan kehamilan normal"),
-    ("Z00.1", "Pemeriksaan kesehatan rutin anak"), ("R05", "Batuk"), ("R10.3", "Nyeri perut bawah"),
-]
+ICD10 = [(kode, nama) for kode, nama, _ in MASTER_ICD10_SEED]
 BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
          "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 NAMA_HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
@@ -142,12 +129,20 @@ class Pasien(db.Model):
     telepon = db.Column(db.String(30))
     gol_darah = db.Column(db.String(2), default="-")
     penjamin = db.Column(db.String(20), default="Umum")
-    alergi = db.Column(db.String(255))            # data RME: alergi obat/makanan
+    alergi = db.Column(db.String(255))            # ringkasan alergi (disinkronkan dari tabel Alergi)
     riwayat_penyakit = db.Column(db.Text)         # data RME: riwayat penyakit dahulu
     satusehat_ihs_id = db.Column(db.String(64))
+    alergi_items = db.relationship("Alergi", back_populates="pasien",
+                                   order_by="Alergi.id", cascade="all, delete-orphan")
     rme = db.relationship("Rme", back_populates="pasien", order_by="Rme.waktu.desc()")
     rawat = db.relationship("RawatInap", back_populates="pasien",
                             order_by="RawatInap.tgl_masuk.desc()")
+
+    @property
+    def teks_alergi(self):
+        if self.alergi_items:
+            return "; ".join(a.ringkasan for a in self.alergi_items)
+        return self.alergi
 
     @property
     def umur(self):
@@ -166,6 +161,56 @@ class Dokter(db.Model):
     spesialis = db.Column(db.String(80), nullable=False)
     satusehat_ihs_id = db.Column(db.String(64))   # IHS Number Practitioner
     rawat = db.relationship("RawatInap", back_populates="dokter")
+
+
+class Icd10(db.Model):
+    """Master kode diagnosis ICD-10 yang umum di rawat inap."""
+    __tablename__ = "icd10"
+    id = db.Column(db.Integer, primary_key=True)
+    kode = db.Column(db.String(10), unique=True, nullable=False)
+    nama = db.Column(db.String(255), nullable=False)
+    bidang = db.Column(db.String(80))
+
+    @property
+    def label(self):
+        return f"{self.kode} — {self.nama}"
+
+
+class Alergi(db.Model):
+    """Data alergi terstruktur per pasien untuk keamanan klinis dan AllergyIntolerance SATUSEHAT."""
+    __tablename__ = "alergi"
+    id = db.Column(db.Integer, primary_key=True)
+    pasien_id = db.Column(db.Integer, db.ForeignKey("pasien.id"), nullable=False)
+    kategori = db.Column(db.String(20), nullable=False, default="medication")
+    zat = db.Column(db.String(120), nullable=False)
+    sistem_kode = db.Column(db.String(80), default=SISTEM_SNOMED)
+    kode_zat = db.Column(db.String(64))
+    display_kode = db.Column(db.String(120))
+    reaksi = db.Column(db.String(160))
+    tingkat_keparahan = db.Column(db.String(20), nullable=False, default="sedang")
+    dicatat_pada = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    pencatat_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    satusehat_allergy_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), nullable=False, default="belum dikirim")
+    satusehat_dikirim_pada = db.Column(db.DateTime)
+    satusehat_response = db.Column(db.Text)
+    satusehat_hash = db.Column(db.String(64))
+    pasien = db.relationship("Pasien", back_populates="alergi_items")
+    pencatat = db.relationship("User")
+
+    @property
+    def label_kategori(self):
+        return dict(KATEGORI_ALERGI).get(self.kategori, self.kategori)
+
+    @property
+    def label_keparahan(self):
+        return dict(KEPARAHAN_ALERGI).get(self.tingkat_keparahan, self.tingkat_keparahan)
+
+    @property
+    def ringkasan(self):
+        if self.reaksi:
+            return f"{self.zat} ({self.reaksi}, {self.label_keparahan.lower()})"
+        return f"{self.zat} ({self.label_keparahan.lower()})"
 
 
 class JenisLab(db.Model):
@@ -225,6 +270,7 @@ class RawatInap(db.Model):
     dokter_id = db.Column(db.Integer, db.ForeignKey("dokter.id"), nullable=False)
     tgl_masuk = db.Column(db.DateTime, nullable=False)
     tgl_keluar = db.Column(db.DateTime)
+    kode_icd = db.Column(db.String(10))
     diagnosa_awal = db.Column(db.String(255), nullable=False)
     status = db.Column(db.String(10), nullable=False, default="dirawat")
     cara_pulang = db.Column(db.String(60))
@@ -236,6 +282,12 @@ class RawatInap(db.Model):
     satusehat_dikirim_pada = db.Column(db.DateTime)
     satusehat_response = db.Column(db.Text)
     satusehat_hash = db.Column(db.String(64))
+    # Composition SATUSEHAT (Resume Medis Pulang)
+    satusehat_composition_id = db.Column(db.String(64))
+    satusehat_composition_status = db.Column(db.String(20), default="belum dikirim")
+    satusehat_composition_dikirim_pada = db.Column(db.DateTime)
+    satusehat_composition_response = db.Column(db.Text)
+    satusehat_composition_hash = db.Column(db.String(64))
     pasien = db.relationship("Pasien", back_populates="rawat")
     dokter = db.relationship("Dokter", back_populates="rawat")
     riwayat_bed = db.relationship("RiwayatBed", back_populates="rawat",
@@ -390,6 +442,11 @@ class Rme(db.Model):
     satusehat_dikirim_pada = db.Column(db.DateTime)
     satusehat_response = db.Column(db.Text)
     satusehat_observation_ids = db.Column(db.Text)
+    satusehat_condition_id = db.Column(db.String(64))
+    satusehat_condition_status = db.Column(db.String(20), default="belum dikirim")
+    satusehat_condition_dikirim_pada = db.Column(db.DateTime)
+    satusehat_condition_response = db.Column(db.Text)
+    satusehat_condition_hash = db.Column(db.String(64))
     pasien = db.relationship("Pasien", back_populates="rme")
     rawat = db.relationship("RawatInap", back_populates="rme")
     dokter = db.relationship("Dokter")
@@ -448,7 +505,9 @@ def sisipkan_konteks():
     return dict(user=getattr(g, "user", None), KELAS=KELAS, PENJAMIN=PENJAMIN,
                 GOL_DARAH=GOL_DARAH, CARA_PULANG=CARA_PULANG, today=date.today().isoformat(),
                 JENIS_RME=JENIS_RME, ICD10=ICD10,
-                SATUAN_DOSIS=SATUAN_DOSIS, RUTE_OBAT=RUTE_OBAT)
+                SATUAN_DOSIS=SATUAN_DOSIS, RUTE_OBAT=RUTE_OBAT,
+                KATEGORI_ALERGI=KATEGORI_ALERGI, KEPARAHAN_ALERGI=KEPARAHAN_ALERGI,
+                KATALOG_ALERGEN=KATALOG_ALERGEN)
 
 
 def login_required(f):
@@ -488,6 +547,8 @@ IZIN = {
     "lihat_resep": {"dokter", "perawat"},
     "buat_resep": {"dokter"},
     "kirim_resep": {"dokter"},
+    "buat_resume": {"dokter"},                 # kelola dan kirim Resume Medis Pulang (Composition)
+    "lihat_resume": {"admin", "dokter", "perawat"},
 }
 PERAN_INFO = {
     "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
@@ -523,7 +584,8 @@ def peringatan_alergi_obat(alergi, obat):
         r"[^a-z0-9]+", " ",
         f"{obat.nama} {obat.bentuk} {obat.kekuatan}".casefold(),
     ).strip()
-    for token in re.split(r",|;|\||\bdan\b", alergi_text):
+    alergi_bersih = re.sub(r"\([^)]*\)", " ", alergi_text)
+    for token in re.split(r",|;|\||/|\bdan\b", alergi_bersih):
         token_asli = token.strip()
         token = re.sub(r"^(alergi\s*(obat)?\s*:?\s*)", "", token_asli).strip()
         token = re.sub(r"[^a-z0-9]+", " ", token).strip()
@@ -703,6 +765,56 @@ def _validasi_pasien(f):
     return errors, lahir
 
 
+def sinkron_kolom_alergi(pasien):
+    """Perbarui kolom ringkasan Pasien.alergi dari tabel Alergi terstruktur agar tampilan lama tetap kompatibel."""
+    if pasien.alergi_items:
+        pasien.alergi = "; ".join(a.ringkasan for a in pasien.alergi_items)[:255]
+    else:
+        pasien.alergi = None
+
+
+def _baca_alergi(f):
+    zat = f.get("zat", "").strip()
+    kategori = f.get("kategori", "medication").strip().lower()
+    sistem_kode = f.get("sistem_kode", SISTEM_SNOMED).strip() or SISTEM_SNOMED
+    kode_zat = f.get("kode_zat", "").strip()[:64] or None
+    display_kode = f.get("display_kode", "").strip()[:120] or None
+    reaksi = f.get("reaksi", "").strip()[:160]
+    keparahan = f.get("tingkat_keparahan", "sedang").strip().lower()
+
+    # Isi otomatis kode SNOMED CT bila nama zat cocok dengan katalog alergen baku.
+    for ref_zat, ref_kat, ref_sis, ref_kode, ref_disp in KATALOG_ALERGEN:
+        if zat.casefold() in (ref_zat.casefold(), ref_disp.casefold()):
+            if not kode_zat:
+                kode_zat = ref_kode
+                sistem_kode = ref_sis
+                display_kode = ref_disp
+            if not f.get("kategori"):
+                kategori = ref_kat
+            break
+
+    errors = []
+    if not zat:
+        errors.append("Nama zat pemicu alergi wajib diisi.")
+    elif len(zat) > 120:
+        errors.append("Nama zat alergi maksimal 120 karakter.")
+    if kategori not in dict(KATEGORI_ALERGI):
+        errors.append("Pilih kategori alergi yang valid.")
+    if keparahan not in dict(KEPARAHAN_ALERGI):
+        errors.append("Pilih tingkat keparahan alergi.")
+    if sistem_kode not in (SISTEM_SNOMED, SISTEM_KFA):
+        errors.append("Sistem kode alergi harus SNOMED CT atau KFA.")
+    return errors, dict(
+        zat=zat,
+        kategori=kategori,
+        sistem_kode=sistem_kode,
+        kode_zat=kode_zat,
+        display_kode=display_kode or zat[:120],
+        reaksi=reaksi,
+        tingkat_keparahan=keparahan,
+    )
+
+
 def _isi_pasien(p, f, lahir):
     p.nama = f["nama"].strip()
     p.jenis_kelamin = f["jenis_kelamin"]
@@ -711,7 +823,8 @@ def _isi_pasien(p, f, lahir):
     p.telepon = f.get("telepon", "").strip()
     p.gol_darah = f.get("gol_darah") if f.get("gol_darah") in GOL_DARAH else "-"
     p.penjamin = f.get("penjamin") if f.get("penjamin") in PENJAMIN else "Umum"
-    p.alergi = f.get("alergi", "").strip()[:255]
+    if "alergi" in f and not p.alergi_items:
+        p.alergi = f.get("alergi", "").strip()[:255] or None
     p.riwayat_penyakit = f.get("riwayat_penyakit", "").strip()
     p.satusehat_ihs_id = f.get("satusehat_ihs_id", "").strip()[:64] or None
 
@@ -721,10 +834,25 @@ def _isi_pasien(p, f, lahir):
 def pasien_baru():
     if request.method == "POST":
         errors, lahir = _validasi_pasien(request.form)
+        alergi_awal = None
+        if request.form.get("alergi_zat", "").strip():
+            err_alergi, alergi_awal = _baca_alergi({
+                "zat": request.form.get("alergi_zat", ""),
+                "kategori": request.form.get("alergi_kategori", "medication"),
+                "reaksi": request.form.get("alergi_reaksi", ""),
+                "tingkat_keparahan": request.form.get("alergi_keparahan", "sedang"),
+                "kode_zat": request.form.get("alergi_kode", ""),
+                "sistem_kode": request.form.get("alergi_sistem", SISTEM_SNOMED),
+            })
+            errors.extend(err_alergi)
         if not errors:
             p = Pasien(no_rm=buat_no_rm())
             _isi_pasien(p, request.form, lahir)
             db.session.add(p)
+            db.session.flush()
+            if alergi_awal:
+                p.alergi_items.append(Alergi(pencatat_id=g.user.id, **alergi_awal))
+                sinkron_kolom_alergi(p)
             db.session.commit()
             flash(f"Pasien {p.nama} tersimpan dengan nomor {p.no_rm}.", "success")
             return redirect(url_for("pasien_detail", id=p.id))
@@ -736,7 +864,127 @@ def pasien_baru():
 @app.route("/pasien/<int:id>")
 @login_required
 def pasien_detail(id):
-    return render_template("pasien_detail.html", pasien=db.get_or_404(Pasien, id))
+    p = db.get_or_404(Pasien, id)
+    return render_template("pasien_detail.html", pasien=p, mode_simulasi=not satusehat_siap())
+
+
+@app.route("/pasien/<int:id>/alergi", methods=["POST"])
+@izin_wajib("ubah_pasien")
+def pasien_alergi_tambah(id):
+    p = db.get_or_404(Pasien, id)
+    errors, data = _baca_alergi(request.form)
+    if errors:
+        for e in errors:
+            flash(e, "danger")
+        return redirect(url_for("pasien_detail", id=p.id))
+    duplikat = Alergi.query.filter(
+        Alergi.pasien_id == p.id,
+        func.lower(Alergi.zat) == data["zat"].lower(),
+    ).first()
+    if duplikat:
+        for k, v in data.items():
+            setattr(duplikat, k, v)
+        duplikat.pencatat_id = g.user.id
+        duplikat.dicatat_pada = datetime.now()
+        pesan = f"Data alergi {data['zat']} diperbarui."
+    else:
+        p.alergi_items.append(Alergi(pencatat_id=g.user.id, **data))
+        pesan = f"Alergi {data['zat']} ditambahkan ke rekam pasien."
+    db.session.flush()
+    sinkron_kolom_alergi(p)
+    db.session.commit()
+    flash(pesan, "success")
+    return redirect(url_for("pasien_detail", id=p.id))
+
+
+@app.route("/alergi/<int:id>/hapus", methods=["POST"])
+@izin_wajib("ubah_pasien")
+def alergi_hapus(id):
+    item = db.get_or_404(Alergi, id)
+    pasien = item.pasien
+    zat = item.zat
+    db.session.delete(item)
+    db.session.flush()
+    sinkron_kolom_alergi(pasien)
+    db.session.commit()
+    flash(f"Riwayat alergi {zat} dihapus.", "success")
+    return redirect(url_for("pasien_detail", id=pasien.id))
+
+
+@app.route("/alergi/<int:id>/kirim-satusehat", methods=["POST"])
+@izin_wajib("ubah_pasien")
+def alergi_kirim_satusehat(id):
+    item = db.get_or_404(Alergi, id)
+    pasien = item.pasien
+    config = satusehat_config()
+    rawat_aktif = pasien.rawat_aktif or (pasien.rawat[0] if pasien.rawat else None)
+    dokter_ref = rawat_aktif.dokter if rawat_aktif else Dokter.query.first()
+    encounter_id = rawat_aktif.satusehat_encounter_id if rawat_aktif else None
+    simulasi = (not satusehat_siap()) or request.form.get("simulasi") == "1"
+
+    if simulasi:
+        patient_id = pasien.satusehat_ihs_id or f"SIM-PS-{pasien.id:04d}"
+        practitioner_id = (dokter_ref.satusehat_ihs_id if dokter_ref and dokter_ref.satusehat_ihs_id
+                           else f"SIM-DR-{(dokter_ref.id if dokter_ref else 1):04d}")
+        org_id = config["organization_id"] or ORG_SIMULASI
+        try:
+            payload = build_allergy(item, patient_id, practitioner_id, org_id,
+                                    encounter_id=encounter_id, simulation=True)
+        except ValueError as exc:
+            flash(f"Simulasi AllergyIntolerance gagal: {exc}", "danger")
+            return redirect(url_for("pasien_detail", id=pasien.id))
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if item.satusehat_allergy_id and item.satusehat_hash == digest:
+            flash("Data alergi belum berubah sejak pencatatan terakhir.", "success")
+            return redirect(url_for("pasien_detail", id=pasien.id))
+        item.satusehat_allergy_id = item.satusehat_allergy_id or f"SIM-ALG-{secrets.token_hex(5)}"
+        item.satusehat_hash = digest
+        item.satusehat_status = "simulasi"
+        item.satusehat_dikirim_pada = datetime.now()
+        item.satusehat_response = "Simulasi: AllergyIntolerance dibentuk di SIMRS, tidak dikirim ke server Kemenkes."
+        db.session.commit()
+        flash(f"AllergyIntolerance ({item.zat}) tercatat dalam mode simulasi.", "success")
+        return redirect(url_for("pasien_detail", id=pasien.id))
+
+    practitioner_ihs = dokter_ref.satusehat_ihs_id if dokter_ref else None
+    wajib = {
+        "IHS Number pasien": pasien.satusehat_ihs_id,
+        "IHS Number praktisi": practitioner_ihs,
+        "kode SNOMED CT / KFA alergen": item.kode_zat,
+    }
+    kurang = [k for k, v in wajib.items() if not v]
+    if kurang:
+        flash("Belum bisa mengirim alergi ke SATUSEHAT: " + ", ".join(kurang) + ".", "danger")
+        return redirect(url_for("pasien_detail", id=pasien.id))
+    enc_nyata = encounter_id if encounter_id and not encounter_id.startswith("SIM-") else None
+    try:
+        payload = build_allergy(item, pasien.satusehat_ihs_id, practitioner_ihs,
+                                config["organization_id"], encounter_id=enc_nyata)
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if item.satusehat_allergy_id and not item.satusehat_allergy_id.startswith("SIM-") and item.satusehat_hash == digest:
+            flash("Data alergi tidak berubah sejak pengiriman terakhir.", "success")
+            return redirect(url_for("pasien_detail", id=pasien.id))
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        prev_id = None if (item.satusehat_allergy_id or "").startswith("SIM-") else item.satusehat_allergy_id
+        status, response = send_allergy(payload, config["api_url"], token, resource_id=prev_id)
+        item.satusehat_dikirim_pada = datetime.now()
+        if status is not None and 200 <= status < 300:
+            item.satusehat_allergy_id = response.get("id", prev_id)
+            item.satusehat_hash = digest
+            item.satusehat_status = "terkirim"
+            item.satusehat_response = None
+            flash(f"AllergyIntolerance ({item.zat}) berhasil dikirim ke SATUSEHAT.", "success")
+        else:
+            item.satusehat_status = "gagal"
+            item.satusehat_response = f"HTTP {status or 'jaringan'}: {str(response)[:1000]}"
+            flash(f"Pengiriman alergi gagal: {item.satusehat_response}", "danger")
+    except (ValueError, RuntimeError) as exc:
+        item.satusehat_status = "gagal"
+        item.satusehat_dikirim_pada = datetime.now()
+        item.satusehat_response = str(exc)[:1500]
+        flash(f"Pengiriman alergi ke SATUSEHAT gagal: {exc}", "danger")
+    db.session.commit()
+    return redirect(url_for("pasien_detail", id=pasien.id))
 
 
 @app.route("/pasien/<int:id>/ubah", methods=["GET", "POST"])
@@ -1092,6 +1340,7 @@ def rawat_baru():
     dirawat_ids = db.session.query(RawatInap.pasien_id).filter(RawatInap.status == "dirawat")
     pasien_opts = Pasien.query.filter(~Pasien.id.in_(dirawat_ids)).order_by(Pasien.nama).all()
     dokter_opts = Dokter.query.order_by(Dokter.nama).all()
+    icd_opts = Icd10.query.order_by(Icd10.kode).all()
 
     if request.method == "POST":
         f = request.form
@@ -1100,9 +1349,9 @@ def rawat_baru():
         dokter = db.session.get(Dokter, f.get("dokter_id", type=int)) if f.get("dokter_id") else None
         bed = db.session.get(Bed, f.get("bed_id", type=int)) if f.get("bed_id") else None
         masuk = parse_dt(f.get("tgl_masuk"))
-        kondisi = f.get("kondisi", "").strip()
+        kode_icd = f.get("kode_icd", "").strip().upper()
+        icd_obj = Icd10.query.filter_by(kode=kode_icd).first() if kode_icd else None
         catatan = f.get("catatan", "").strip()
-        diagnosa = gabung_diagnosa(kondisi, catatan)
         if not pasien:
             errors.append("Pilih pasien. Pasien yang sedang dirawat tidak bisa diterima lagi.")
         if not dokter:
@@ -1113,22 +1362,25 @@ def rawat_baru():
             errors.append("Tanggal dan jam masuk tidak valid.")
         elif masuk > datetime.now() + timedelta(minutes=5):
             errors.append("Waktu masuk tidak boleh di masa depan.")
-        if not bidang_kondisi(kondisi):
-            errors.append("Pilih kondisi atau gejala utama pasien.")
-        elif kondisi == KONDISI_LAINNYA and not catatan:
-            errors.append("Kondisi \"Lainnya\" dipilih: tuliskan kondisi pasien di catatan tambahan.")
+        if not icd_obj:
+            errors.append("Pilih kode diagnosis awal dari daftar master ICD-10.")
         if not errors:
+            diagnosa = (f"{icd_obj.kode} - {icd_obj.nama}; {catatan}" if catatan
+                        else f"{icd_obj.kode} - {icd_obj.nama}")[:255]
             tarif = bed.kamar.tarif
             r = RawatInap(no_rawat=buat_no_rawat(), pasien=pasien, dokter=dokter,
-                          tgl_masuk=masuk, diagnosa_awal=diagnosa, status="dirawat")
+                          tgl_masuk=masuk, kode_icd=icd_obj.kode,
+                          diagnosa_awal=diagnosa, status="dirawat")
             r.riwayat_bed.append(RiwayatBed(bed=bed, mulai=masuk, tarif=tarif))
             db.session.add(r)
             db.session.commit()
             flash(f"{pasien.nama} diterima di {bed.label}.", "success")
-            sesuai = bidang_sesuai(kondisi, pasien.umur)
-            if kondisi != KONDISI_LAINNYA and dokter.spesialis not in sesuai:
-                flash(f"Catatan: kondisi \"{kondisi}\" sesuai bidang {', '.join(sesuai)}, "
-                      f"sedangkan {dokter.nama} adalah dokter {dokter.spesialis}. "
+            sesuai = [icd_obj.bidang] if icd_obj.bidang else []
+            if pasien.umur < 18 and sesuai and sesuai[0] not in ("Anak", "Dokter Umum"):
+                sesuai.insert(0, "Anak")
+            if sesuai and icd_obj.bidang != "Dokter Umum" and dokter.spesialis not in sesuai:
+                flash(f"Catatan: diagnosis \"{icd_obj.kode} - {icd_obj.nama}\" umumnya sesuai bidang "
+                      f"{', '.join(sesuai)}, sedangkan {dokter.nama} adalah dokter {dokter.spesialis}. "
                       "Pastikan pilihan dokter penanggung jawab ini memang disengaja.", "warning")
             sinkron_encounter(r)
             return redirect(url_for("rawat_detail", id=r.id))
@@ -1141,7 +1393,7 @@ def rawat_baru():
                     tgl_masuk=dt_input(datetime.now()))
     return render_template("rawat_form.html", form=form, pasien_opts=pasien_opts,
                            dokter_opts=dokter_opts, kamar_opts=kamar_tersedia(),
-                           kondisi_per_bidang=KONDISI_PER_BIDANG)
+                           icd_opts=icd_opts, kondisi_per_bidang=KONDISI_PER_BIDANG)
 
 
 @app.route("/rawat-inap/<int:id>")
@@ -1775,10 +2027,22 @@ def _baca_rme(f, pasien):
         errors.append("Data rawat inap tidak sesuai dengan pasien ini.")
         rawat_id = None
     d["rawat_id"] = rawat_id
-    d["diagnosa"] = f.get("diagnosa", "").strip()
-    if not d["diagnosa"]:
-        errors.append("Diagnosa wajib diisi.")
-    d["kode_icd"] = f.get("kode_icd", "").strip().upper()[:10]
+    kode_icd = f.get("kode_icd", "").strip().upper()[:10]
+    icd_obj = Icd10.query.filter_by(kode=kode_icd).first() if kode_icd else None
+    if not icd_obj:
+        errors.append("Pilih kode diagnosis dari daftar master ICD-10.")
+        d["kode_icd"] = kode_icd
+        d["diagnosa"] = f.get("diagnosa", "").strip()
+    else:
+        d["kode_icd"] = icd_obj.kode
+        catatan_dx = f.get("catatan_diagnosa", "").strip()
+        dx_input = f.get("diagnosa", "").strip()
+        if catatan_dx:
+            d["diagnosa"] = f"{icd_obj.nama}; {catatan_dx}"[:255]
+        elif dx_input:
+            d["diagnosa"] = dx_input[:255]
+        else:
+            d["diagnosa"] = icd_obj.nama
     d["satusehat_encounter_id"] = f.get("satusehat_encounter_id", "").strip()[:64] or None
     d["satusehat_practitioner_id"] = f.get("satusehat_practitioner_id", "").strip()[:64] or None
     d["tekanan_darah"] = f.get("tekanan_darah", "").strip()[:10]
@@ -1797,11 +2061,17 @@ def _baca_rme(f, pasien):
 
 
 def _form_dari_rme(r):
+    catatan_dx = ""
+    icd_obj = Icd10.query.filter_by(kode=r.kode_icd).first() if r.kode_icd else None
+    if icd_obj and r.diagnosa and r.diagnosa != icd_obj.nama:
+        prefix = icd_obj.nama + "; "
+        catatan_dx = r.diagnosa[len(prefix):] if r.diagnosa.startswith(prefix) else r.diagnosa
     return dict(waktu=dt_input(r.waktu), jenis=r.jenis, dokter_id=r.dokter_id,
                 rawat_id=r.rawat_id or "", keluhan=r.keluhan, tekanan_darah=r.tekanan_darah,
                 nadi=r.nadi, suhu=r.suhu, respirasi=r.respirasi, spo2=r.spo2,
                 berat_badan=r.berat_badan, tinggi_badan=r.tinggi_badan,
                 pemeriksaan=r.pemeriksaan, kode_icd=r.kode_icd, diagnosa=r.diagnosa,
+                catatan_diagnosa=catatan_dx,
                 rencana=r.rencana, tindakan=r.tindakan,
                 satusehat_encounter_id=r.satusehat_encounter_id,
                 satusehat_practitioner_id=r.satusehat_practitioner_id)
@@ -1868,10 +2138,14 @@ def rme_baru(id):
         aktif = pasien.rawat_aktif
         rawat_id = request.args.get("rawat_id", type=int) or (aktif.id if aktif else "")
         dokter_id = aktif.dokter_id if aktif else ""
-        form = dict(waktu=dt_input(datetime.now()), jenis="Rawat inap" if aktif else "Rawat jalan",
-                    dokter_id=dokter_id, rawat_id=rawat_id)
+        rawat_obj = db.session.get(RawatInap, rawat_id) if rawat_id else aktif
+        form = dict(waktu=dt_input(datetime.now()), jenis="Rawat inap" if rawat_obj else "Rawat jalan",
+                    dokter_id=rawat_obj.dokter_id if rawat_obj else dokter_id,
+                    rawat_id=rawat_id,
+                    kode_icd=(rawat_obj.kode_icd or "") if rawat_obj else "")
     return render_template("rme_form.html", pasien=pasien, r=None, form=form,
-                           dokter_opts=Dokter.query.order_by(Dokter.nama).all())
+                           dokter_opts=Dokter.query.order_by(Dokter.nama).all(),
+                           icd_opts=Icd10.query.order_by(Icd10.kode).all())
 
 
 @app.route("/rme/<int:id>")
@@ -1879,10 +2153,99 @@ def rme_baru(id):
 def rme_detail(id):
     r = db.get_or_404(Rme, id)
     config = satusehat_config()
-    return render_template("rme_detail.html", r=r, boleh_ubah=_boleh_ubah_rme(r),
+    icd_obj = Icd10.query.filter_by(kode=r.kode_icd).first() if r.kode_icd else None
+    return render_template("rme_detail.html", r=r, icd_obj=icd_obj,
+                           boleh_ubah=_boleh_ubah_rme(r),
+                           mode_simulasi=not satusehat_siap(),
                            satusehat_configured=all((config["client_id"],
                                                      config["client_secret"],
                                                      config["organization_id"])))
+
+
+@app.route("/rme/<int:id>/kirim-diagnosis", methods=["POST"])
+@izin_wajib("tulis_rme")
+def rme_kirim_diagnosis(id):
+    r = db.get_or_404(Rme, id)
+    if not r.kode_icd:
+        flash("Pilih kode ICD-10 diagnosis terlebih dahulu sebelum mengirim Condition.", "danger")
+        return redirect(url_for("rme_detail", id=r.id))
+    config = satusehat_config()
+    icd_obj = Icd10.query.filter_by(kode=r.kode_icd).first()
+    enc_id = r.satusehat_encounter_id or (r.rawat.satusehat_encounter_id if r.rawat else None)
+    prac_id = r.satusehat_practitioner_id or (r.dokter.satusehat_ihs_id if r.dokter else None)
+    simulasi = (not satusehat_siap()) or request.form.get("simulasi") == "1"
+
+    data_dx = {
+        "id": r.id,
+        "kode_icd": r.kode_icd,
+        "nama_icd": icd_obj.nama if icd_obj else r.diagnosa,
+        "diagnosa": r.diagnosa,
+        "waktu": r.waktu,
+        "patient_name": r.pasien.nama,
+        "practitioner_name": r.dokter.nama if r.dokter else "",
+    }
+    if simulasi:
+        p_id = r.pasien.satusehat_ihs_id or f"SIM-PS-{r.pasien_id:04d}"
+        e_id = enc_id or f"SIM-ENC-{r.rawat_id or r.id}"
+        pr_id = prac_id or f"SIM-DR-{r.dokter_id:04d}"
+        org_id = config["organization_id"] or ORG_SIMULASI
+        condition = build_condition(data_dx, p_id, e_id, pr_id, org_id)
+        digest = hashlib.sha256(json.dumps(condition, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if r.satusehat_condition_id and r.satusehat_condition_hash == digest:
+            flash("Data Condition diagnosis belum berubah sejak pencatatan terakhir.", "success")
+            return redirect(url_for("rme_detail", id=r.id))
+        r.satusehat_condition_id = r.satusehat_condition_id or f"SIM-COND-{secrets.token_hex(5)}"
+        r.satusehat_condition_hash = digest
+        r.satusehat_condition_status = "simulasi"
+        r.satusehat_condition_dikirim_pada = datetime.now()
+        r.satusehat_condition_response = (
+            f"Simulasi: Condition ({r.kode_icd}) dibentuk di SIMRS, tidak dikirim ke server Kemenkes."
+        )
+        db.session.commit()
+        flash(f"Diagnosis {r.kode_icd} tercatat sebagai Condition (simulasi SATUSEHAT).", "success")
+        return redirect(url_for("rme_detail", id=r.id))
+
+    wajib = {
+        "IHS Number pasien": r.pasien.satusehat_ihs_id,
+        "ID Encounter": enc_id,
+        "IHS Number dokter": prac_id,
+    }
+    kurang = [k for k, v in wajib.items() if not v]
+    if enc_id and enc_id.startswith("SIM-"):
+        kurang.append("ID Encounter SATUSEHAT asli (bukan simulasi)")
+    if kurang:
+        flash("Belum bisa mengirim Condition ke SATUSEHAT: " + ", ".join(kurang) + ".", "danger")
+        return redirect(url_for("rme_detail", id=r.id))
+
+    try:
+        condition = build_condition(data_dx, r.pasien.satusehat_ihs_id, enc_id,
+                                    prac_id, config["organization_id"])
+        digest = hashlib.sha256(json.dumps(condition, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if (r.satusehat_condition_id and not r.satusehat_condition_id.startswith("SIM-")
+                and r.satusehat_condition_hash == digest):
+            flash("Data diagnosis tidak berubah sejak pengiriman terakhir.", "success")
+            return redirect(url_for("rme_detail", id=r.id))
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        prev_id = None if (r.satusehat_condition_id or "").startswith("SIM-") else r.satusehat_condition_id
+        status, response = send_condition(condition, config["api_url"], token, resource_id=prev_id)
+        r.satusehat_condition_dikirim_pada = datetime.now()
+        if status is not None and 200 <= status < 300:
+            r.satusehat_condition_id = response.get("id", prev_id)
+            r.satusehat_condition_hash = digest
+            r.satusehat_condition_status = "terkirim"
+            r.satusehat_condition_response = None
+            flash(f"Condition diagnosis ({r.kode_icd}) berhasil dikirim ke SATUSEHAT.", "success")
+        else:
+            r.satusehat_condition_status = "gagal"
+            r.satusehat_condition_response = f"HTTP {status or 'jaringan'}: {str(response)[:1000]}"
+            flash(f"Pengiriman Condition gagal: {r.satusehat_condition_response}", "danger")
+    except (ValueError, RuntimeError) as exc:
+        r.satusehat_condition_status = "gagal"
+        r.satusehat_condition_dikirim_pada = datetime.now()
+        r.satusehat_condition_response = str(exc)[:1500]
+        flash(f"Pengiriman Condition ke SATUSEHAT gagal: {exc}", "danger")
+    db.session.commit()
+    return redirect(url_for("rme_detail", id=r.id))
 
 
 @app.route("/rme/<int:id>/kirim-satusehat", methods=["POST"])
@@ -1977,7 +2340,202 @@ def rme_ubah(id):
     else:
         form = _form_dari_rme(r)
     return render_template("rme_form.html", pasien=r.pasien, r=r, form=form,
-                           dokter_opts=Dokter.query.order_by(Dokter.nama).all())
+                           dokter_opts=Dokter.query.order_by(Dokter.nama).all(),
+                           icd_opts=Icd10.query.order_by(Icd10.kode).all())
+
+
+# --------------------------------------------------------------------------
+# Resume Medis Pulang (halaman cetak & Composition SATUSEHAT)
+# --------------------------------------------------------------------------
+def kumpulkan_resume_medis(r):
+    """Gabungkan diagnosis, tindakan, ringkasan pulang, dan obat pulang dari data rawat inap."""
+    rme_entries = sorted(r.rme, key=lambda x: x.waktu)
+    diagnosis, seen_dx = [], set()
+    for ent in reversed(rme_entries):
+        kunci = (ent.kode_icd or "", ent.diagnosa)
+        if kunci not in seen_dx:
+            seen_dx.add(kunci)
+            diagnosis.append({
+                "kode": ent.kode_icd or "",
+                "nama": ent.diagnosa,
+                "condition_id": ent.satusehat_condition_id,
+                "peran": "Diagnosis Utama" if not diagnosis else "Diagnosis Sekunder",
+            })
+    if not diagnosis:
+        icd_obj = Icd10.query.filter_by(kode=r.kode_icd).first() if r.kode_icd else None
+        diagnosis.append({
+            "kode": r.kode_icd or "",
+            "nama": icd_obj.nama if icd_obj else r.diagnosa_awal,
+            "condition_id": None,
+            "peran": "Diagnosis Utama",
+        })
+
+    tindakan, rencana_list = [], []
+    for ent in rme_entries:
+        if ent.tindakan and ent.tindakan.strip() != "-":
+            for baris in re.split(r"[;\n]", ent.tindakan):
+                b = baris.strip()
+                if b and b not in tindakan:
+                    tindakan.append(b)
+        if ent.rencana and ent.rencana.strip() != "-":
+            b = ent.rencana.strip()
+            if b not in rencana_list:
+                rencana_list.append(b)
+
+    obat_pulang = []
+    for item in reversed(r.resep_items):
+        rute_lbl = dict(RUTE_OBAT).get(item.rute, item.rute)
+        teks = (f"{item.obat.nama} {item.obat.kekuatan} ({item.obat.bentuk}) — "
+                f"{item.dosis:g} {item.satuan_dosis}, {rute_lbl}, {item.frekuensi}x/hari, "
+                f"jumlah {item.jumlah}")
+        if item.aturan_pakai:
+            teks += f" ({item.aturan_pakai})"
+        obat_pulang.append({
+            "teks": teks,
+            "medication_request_id": item.satusehat_medication_request_id,
+        })
+    if not obat_pulang:
+        for ent in rme_entries:
+            if ent.resep and ent.resep.strip() != "-":
+                for baris in re.split(r"[;\n]", ent.resep):
+                    b = baris.strip()
+                    if b and not any(o["teks"] == b for o in obat_pulang):
+                        obat_pulang.append({"teks": b, "medication_request_id": None})
+
+    vital_akhir = rme_entries[-1] if rme_entries else None
+    catatan_akhir = r.catatan[0] if r.catatan else None
+    lab_selesai = [o for o in r.order_lab if o.status == "selesai"]
+    ringkasan_gabung = r.ringkasan_pulang or ("; ".join(rencana_list) if rencana_list else "")
+
+    return {
+        "no_rawat": r.no_rawat,
+        "waktu": r.tgl_keluar or datetime.now(),
+        "patient_name": r.pasien.nama,
+        "practitioner_name": r.dokter.nama,
+        "diagnosis": diagnosis,
+        "tindakan": tindakan,
+        "rencana": rencana_list,
+        "cara_pulang": r.cara_pulang or "",
+        "ringkasan_pulang": ringkasan_gabung,
+        "obat_pulang": obat_pulang,
+        "vital_akhir": vital_akhir,
+        "catatan_akhir": catatan_akhir,
+        "lab_selesai": lab_selesai,
+    }
+
+
+def pratinjau_composition(r, resume_data):
+    config = satusehat_config()
+    p_id = r.pasien.satusehat_ihs_id or f"SIM-PS-{r.pasien_id:04d}"
+    e_id = r.satusehat_encounter_id or f"SIM-ENC-{r.id}"
+    pr_id = r.dokter.satusehat_ihs_id or f"SIM-DR-{r.dokter_id:04d}"
+    org_id = config["organization_id"] or ORG_SIMULASI
+    try:
+        comp = build_composition(resume_data, p_id, e_id, pr_id, org_id)
+        return json.dumps(comp, indent=2, ensure_ascii=False), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+@app.route("/rawat-inap/<int:id>/resume", methods=["GET", "POST"])
+@izin_wajib("lihat_resume")
+def rawat_resume(id):
+    r = db.get_or_404(RawatInap, id)
+    if r.status != "pulang":
+        flash("Resume medis pulang baru tersedia setelah pasien dipulangkan.", "warning")
+        return redirect(url_for("rawat_detail", id=r.id))
+    if request.method == "POST":
+        if not bisa("buat_resume"):
+            abort(403)
+        r.ringkasan_pulang = request.form.get("ringkasan_pulang", "").strip()
+        db.session.commit()
+        flash("Ringkasan dan instruksi pulang pada resume medis diperbarui.", "success")
+        return redirect(url_for("rawat_resume", id=r.id))
+    resume = kumpulkan_resume_medis(r)
+    comp_json, comp_err = pratinjau_composition(r, resume)
+    return render_template("resume_medis.html", r=r, resume=resume,
+                           comp_json=comp_json, comp_err=comp_err,
+                           mode_simulasi=not satusehat_siap())
+
+
+@app.route("/rawat-inap/<int:id>/resume/kirim-satusehat", methods=["POST"])
+@izin_wajib("buat_resume")
+def rawat_resume_kirim_satusehat(id):
+    r = db.get_or_404(RawatInap, id)
+    if r.status != "pulang":
+        flash("Resume medis hanya dapat dikirim setelah pasien dipulangkan.", "danger")
+        return redirect(url_for("rawat_detail", id=r.id))
+    resume = kumpulkan_resume_medis(r)
+    config = satusehat_config()
+    simulasi = (not satusehat_siap()) or request.form.get("simulasi") == "1"
+
+    if simulasi:
+        p_id = r.pasien.satusehat_ihs_id or f"SIM-PS-{r.pasien_id:04d}"
+        e_id = r.satusehat_encounter_id or f"SIM-ENC-{r.id}"
+        pr_id = r.dokter.satusehat_ihs_id or f"SIM-DR-{r.dokter_id:04d}"
+        org_id = config["organization_id"] or ORG_SIMULASI
+        try:
+            comp = build_composition(resume, p_id, e_id, pr_id, org_id)
+        except ValueError as exc:
+            flash(f"Simulasi Composition gagal: {exc}", "danger")
+            return redirect(url_for("rawat_resume", id=r.id))
+        digest = hashlib.sha256(json.dumps(comp, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if r.satusehat_composition_id and r.satusehat_composition_hash == digest:
+            flash("Resume medis Composition belum berubah sejak pencatatan terakhir.", "success")
+            return redirect(url_for("rawat_resume", id=r.id))
+        r.satusehat_composition_id = r.satusehat_composition_id or f"SIM-COMP-{secrets.token_hex(5)}"
+        r.satusehat_composition_hash = digest
+        r.satusehat_composition_status = "simulasi"
+        r.satusehat_composition_dikirim_pada = datetime.now()
+        r.satusehat_composition_response = (
+            "Simulasi: Composition (LOINC 18842-5 Discharge summary) dibentuk di SIMRS, "
+            "tidak dikirim ke server Kemenkes."
+        )
+        db.session.commit()
+        flash("Resume Medis Pulang tercatat sebagai Composition (simulasi SATUSEHAT).", "success")
+        return redirect(url_for("rawat_resume", id=r.id))
+
+    wajib = {
+        "IHS Number pasien": r.pasien.satusehat_ihs_id,
+        "IHS Number dokter DPJP": r.dokter.satusehat_ihs_id,
+        "ID Encounter": r.satusehat_encounter_id,
+    }
+    kurang = [k for k, v in wajib.items() if not v]
+    if r.satusehat_encounter_id and r.satusehat_encounter_id.startswith("SIM-"):
+        kurang.append("ID Encounter SATUSEHAT asli (bukan simulasi)")
+    if kurang:
+        flash("Belum bisa mengirim Composition ke SATUSEHAT: " + ", ".join(kurang) + ".", "danger")
+        return redirect(url_for("rawat_resume", id=r.id))
+
+    try:
+        comp = build_composition(resume, r.pasien.satusehat_ihs_id, r.satusehat_encounter_id,
+                                 r.dokter.satusehat_ihs_id, config["organization_id"])
+        digest = hashlib.sha256(json.dumps(comp, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if (r.satusehat_composition_id and not r.satusehat_composition_id.startswith("SIM-")
+                and r.satusehat_composition_hash == digest):
+            flash("Data resume medis tidak berubah sejak pengiriman terakhir.", "success")
+            return redirect(url_for("rawat_resume", id=r.id))
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        prev_id = None if (r.satusehat_composition_id or "").startswith("SIM-") else r.satusehat_composition_id
+        status, response = send_composition(comp, config["api_url"], token, resource_id=prev_id)
+        r.satusehat_composition_dikirim_pada = datetime.now()
+        if status is not None and 200 <= status < 300:
+            r.satusehat_composition_id = response.get("id", prev_id)
+            r.satusehat_composition_hash = digest
+            r.satusehat_composition_status = "terkirim"
+            r.satusehat_composition_response = None
+            flash("Resume Medis Pulang (Composition) berhasil dikirim ke SATUSEHAT.", "success")
+        else:
+            r.satusehat_composition_status = "gagal"
+            r.satusehat_composition_response = f"HTTP {status or 'jaringan'}: {str(response)[:1000]}"
+            flash(f"Pengiriman Composition gagal: {r.satusehat_composition_response}", "danger")
+    except (ValueError, RuntimeError) as exc:
+        r.satusehat_composition_status = "gagal"
+        r.satusehat_composition_dikirim_pada = datetime.now()
+        r.satusehat_composition_response = str(exc)[:1500]
+        flash(f"Pengiriman Composition ke SATUSEHAT gagal: {exc}", "danger")
+    db.session.commit()
+    return redirect(url_for("rawat_resume", id=r.id))
 
 
 @app.route("/rme/<int:id>/hapus", methods=["POST"])
@@ -2043,7 +2601,36 @@ def tambah_pasien_dummy():
     db.session.commit()
 
 
+def migrasi_data_klinis():
+    """Konversi alergi teks lama menjadi baris Alergi terstruktur & isi kode_icd rawat inap lama."""
+    berubah = False
+    for p in Pasien.query.all():
+        if not p.alergi_items and p.alergi:
+            terurai = urai_teks_alergi_lama(p.alergi)
+            if terurai:
+                for item in terurai:
+                    p.alergi_items.append(Alergi(**item))
+                db.session.flush()
+                sinkron_kolom_alergi(p)
+                berubah = True
+            elif p.alergi.strip().casefold() in {"tidak ada", "tidak ada alergi", "tidak ada alergi obat"}:
+                p.alergi = None
+                berubah = True
+    for r in RawatInap.query.filter(RawatInap.kode_icd.is_(None)).all():
+        if r.rme and r.rme[0].kode_icd:
+            r.kode_icd = r.rme[0].kode_icd
+            berubah = True
+    if berubah:
+        db.session.commit()
+
+
 def seed():
+    for kode, nama, bidang in MASTER_ICD10_SEED:
+        ada_icd = Icd10.query.filter_by(kode=kode).first()
+        if not ada_icd:
+            db.session.add(Icd10(kode=kode, nama=nama, bidang=bidang))
+        elif not ada_icd.bidang and bidang:
+            ada_icd.bidang = bidang
     jenis_lab_seed = [
         ("Hemoglobin", "718-7", "g/dL", 12, 17),
         ("Leukosit", "6690-2", "10*3/uL", 4, 10),
@@ -2326,7 +2913,7 @@ def seed():
         bed = bed_map[(kamar_nm, bed_no)]
         masuk = (sekarang - timedelta(days=hari)).replace(hour=9, minute=20, second=0, microsecond=0)
         r = RawatInap(no_rawat=f"RI-{masuk:%Y%m%d}-{pi + 1:03d}", pasien=pasien[pi],
-                      dokter=dokter[di], tgl_masuk=masuk, diagnosa_awal=diag)
+                      dokter=dokter[di], tgl_masuk=masuk, kode_icd=icd, diagnosa_awal=diag)
         rb = RiwayatBed(bed=bed, mulai=masuk, tarif=bed.kamar.tarif)
         r.riwayat_bed.append(rb)
         for h in range(min(hari, 3) if lama is None else 2):
@@ -2402,13 +2989,24 @@ with app.app_context():
             "satusehat_dikirim_pada": "DATETIME",
             "satusehat_response": "TEXT",
             "satusehat_observation_ids": "TEXT",
+            "satusehat_condition_id": "VARCHAR(64)",
+            "satusehat_condition_status": "VARCHAR(20)",
+            "satusehat_condition_dikirim_pada": "DATETIME",
+            "satusehat_condition_response": "TEXT",
+            "satusehat_condition_hash": "VARCHAR(64)",
         },
         "rawat_inap": {
+            "kode_icd": "VARCHAR(10)",
             "satusehat_encounter_id": "VARCHAR(64)",
             "satusehat_status": "VARCHAR(20)",
             "satusehat_dikirim_pada": "DATETIME",
             "satusehat_response": "TEXT",
             "satusehat_hash": "VARCHAR(64)",
+            "satusehat_composition_id": "VARCHAR(64)",
+            "satusehat_composition_status": "VARCHAR(20)",
+            "satusehat_composition_dikirim_pada": "DATETIME",
+            "satusehat_composition_response": "TEXT",
+            "satusehat_composition_hash": "VARCHAR(64)",
         },
         "dokter": {"satusehat_ihs_id": "VARCHAR(64)"},
         "kamar": {"satusehat_location_id": "VARCHAR(64)"},
@@ -2422,6 +3020,7 @@ with app.app_context():
                     connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
     seed()
     tambah_pasien_dummy()
+    migrasi_data_klinis()
 
 if __name__ == "__main__":
     app.run(

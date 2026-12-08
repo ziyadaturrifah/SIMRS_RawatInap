@@ -3,7 +3,7 @@
 {% block title %}{{ 'Ubah RME' if r else 'Tambah RME' }}{% endblock %}
 {% block header %}
 <div><h1>{{ 'Ubah catatan RME' if r else 'Tambah catatan RME' }}</h1>
-<p class="sub">{{ pasien.nama }}, {{ pasien.no_rm }}{% if pasien.alergi %}. Alergi: {{ pasien.alergi }}{% endif %}</p></div>
+<p class="sub">{{ pasien.nama }}, {{ pasien.no_rm }}{% if pasien.teks_alergi %}. Alergi: {{ pasien.teks_alergi }}{% endif %}</p></div>
 {% endblock %}
 {% block content %}
 <form method="post" class="panel form-narrow">
@@ -22,7 +22,7 @@
     <div class="col-12"><label class="form-label" for="rawat">Terkait rawat inap (opsional)</label>
       <select class="form-select" id="rawat" name="rawat_id">
         <option value="">Tidak terkait rawat inap</option>
-        {% for x in pasien.rawat %}<option value="{{ x.id }}" {{ 'selected' if form.get('rawat_id')|string == x.id|string }}>{{ x.no_rawat }}, {{ x.tgl_masuk|tgl }}, {{ x.diagnosa_awal }}</option>{% endfor %}
+        {% for x in pasien.rawat %}<option value="{{ x.id }}" data-icd="{{ x.kode_icd or '' }}" {{ 'selected' if form.get('rawat_id')|string == x.id|string }}>{{ x.no_rawat }}, {{ x.tgl_masuk|tgl }}, {{ x.diagnosa_awal }}</option>{% endfor %}
       </select></div>
   </div>
 
@@ -53,13 +53,27 @@
   <label class="form-label" for="pem">Pemeriksaan fisik dan penunjang</label>
   <textarea class="form-control mb-4" id="pem" name="pemeriksaan" rows="3">{{ form.get('pemeriksaan','') or '' }}</textarea>
 
-  <h2>Assessment (A)</h2>
+  <h2>Assessment (A) — Diagnosis ICD-10</h2>
   <div class="row g-3 mb-4">
-    <div class="col-md-3"><label class="form-label" for="icd">Kode ICD-10</label>
-      <input class="form-control" id="icd" name="kode_icd" list="daftar-icd" autocomplete="off" value="{{ form.get('kode_icd','') or '' }}">
-      <datalist id="daftar-icd">{% for k, n in ICD10 %}<option value="{{ k }}">{{ n }}</option>{% endfor %}</datalist></div>
-    <div class="col-md-9"><label class="form-label" for="dx">Diagnosa</label>
-      <input class="form-control" id="dx" name="diagnosa" value="{{ form.get('diagnosa','') or '' }}" required></div>
+    <div class="col-12">
+      <label class="form-label" for="icd">Pilih Kode Diagnosis (Master ICD-10)</label>
+      <input type="search" class="form-control mb-2" id="cariIcdRme" placeholder="Cari kode ICD-10 atau nama diagnosis (contoh: A91, pneumonia, diabetes)..." autocomplete="off">
+      <select class="form-select" id="icd" name="kode_icd" size="6" required>
+        {% for item in icd_opts %}
+        <option value="{{ item.kode }}"
+                data-nama="{{ item.nama }}"
+                data-search="{{ item.kode|lower }} {{ item.nama|lower }} {{ (item.bidang or '')|lower }}"
+                {{ 'selected' if form.get('kode_icd') == item.kode }}>
+          {{ item.kode }} — {{ item.nama }}{% if item.bidang %} ({{ item.bidang }}){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-12">
+      <label class="form-label" for="catatanDx">Spesifikasi / keterangan tambahan diagnosis <span class="text-muted fw-normal">(opsional)</span></label>
+      <input class="form-control" id="catatanDx" name="catatan_diagnosa" maxlength="160" value="{{ form.get('catatan_diagnosa','') or '' }}" placeholder="Contoh: grade II, dekstra pasca ORIF, atau NYHA III">
+      <div class="form-text">Diagnosis resmi diambil dari kode ICD-10 yang dipilih agar siap dikirim sebagai resource <code>Condition</code> ke SATUSEHAT.</div>
+    </div>
   </div>
 
   <h2>Plan (P)</h2>
@@ -75,13 +89,16 @@
   </div>
 </form>
 <script>
-  // Pilih kode ICD-10 dari daftar: nama diagnosa terisi otomatis bila masih kosong.
   (function () {
-    var nama = {{ dict(ICD10)|tojson }};
-    var icd = document.getElementById('icd'), dx = document.getElementById('dx');
-    icd.addEventListener('change', function () {
-      var k = icd.value.trim().toUpperCase();
-      if (nama[k] && !dx.value.trim()) dx.value = nama[k];
+    var cari = document.getElementById('cariIcdRme'), icd = document.getElementById('icd');
+    var semua = Array.prototype.slice.call(icd.options);
+    cari.addEventListener('input', function () {
+      var q = cari.value.trim().toLowerCase(), pilih = icd.value;
+      icd.innerHTML = '';
+      semua.forEach(function (o) {
+        if (!q || (o.dataset.search || '').indexOf(q) >= 0 || o.value === pilih) icd.appendChild(o);
+      });
+      if (pilih) icd.value = pilih;
     });
   })();
 </script>
