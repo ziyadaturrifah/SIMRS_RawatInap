@@ -3,7 +3,7 @@
 {% block title %}Rawat inap{% endblock %}
 {% block header %}
 <div><h1>Rawat inap</h1><p class="sub">{{ pagination.total }} data ditemukan</p></div>
-<a class="btn btn-primary" href="{{ url_for('rawat_baru') }}">Terima pasien baru</a>
+{% if bisa('admisi') %}<a class="btn btn-primary" href="{{ url_for('rawat_baru') }}">Terima pasien baru</a>{% endif %}
 {% endblock %}
 {% block content %}
 <form class="filters" method="get">

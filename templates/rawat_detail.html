@@ -9,9 +9,9 @@
 <div class="head-actions">
   <a class="btn btn-outline-secondary" href="{{ url_for('rme_pasien', id=r.pasien_id) }}">Rekam medis</a>
 {% if r.status == 'dirawat' %}
-  <a class="btn btn-outline-secondary" href="{{ url_for('rme_baru', id=r.pasien_id, rawat_id=r.id) }}">Catat RME</a>
-  <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalPindah">Pindah kamar</button>
-  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalPulang">Pulangkan pasien</button>
+  {% if bisa('tulis_rme') %}<a class="btn btn-outline-secondary" href="{{ url_for('rme_baru', id=r.pasien_id, rawat_id=r.id) }}">Catat RME</a>{% endif %}
+  {% if bisa('pindah_kamar') %}<button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalPindah">Pindah kamar</button>{% endif %}
+  {% if bisa('pulangkan') %}<button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalPulang">Pulangkan pasien</button>{% endif %}
 {% endif %}
 </div>
 {% endblock %}
@@ -51,7 +51,7 @@
   </div>
 
   <div class="col-lg-7">
-    {% if r.status == 'dirawat' %}
+    {% if r.status == 'dirawat' and bisa('catatan_harian') %}
     <form method="post" action="{{ url_for('catatan_tambah', id=r.id) }}" class="panel">
       {{ csrf() }}
       <h2>Catatan harian</h2>
@@ -88,7 +88,7 @@
   </div>
 </div>
 
-{% if r.status == 'dirawat' %}
+{% if r.status == 'dirawat' and bisa('pindah_kamar') %}
 <div class="modal fade" id="modalPindah" tabindex="-1" aria-labelledby="pindahJudul" aria-hidden="true">
   <div class="modal-dialog"><form class="modal-content" method="post" action="{{ url_for('rawat_pindah', id=r.id) }}">
     {{ csrf() }}
@@ -109,6 +109,8 @@
   </form></div>
 </div>
 
+{% endif %}
+{% if r.status == 'dirawat' and bisa('pulangkan') %}
 <div class="modal fade" id="modalPulang" tabindex="-1" aria-labelledby="pulangJudul" aria-hidden="true">
   <div class="modal-dialog"><form class="modal-content" method="post" action="{{ url_for('rawat_pulang', id=r.id) }}">
     {{ csrf() }}

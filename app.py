@@ -366,6 +366,46 @@ def admin_required(f):
     return wrapper
 
 
+# Hak akses per peran. Dicek di server (izin_wajib) dan dipakai template (bisa).
+IZIN = {
+    "kelola_master": {"admin"},                # kamar, bed, dan data dokter
+    "hapus_data": {"admin"},                   # hapus pasien dan catatan RME
+    "daftar_pasien": {"admin", "perawat"},     # registrasi pasien baru
+    "ubah_pasien": {"admin", "perawat", "dokter"},  # ubah data, alergi, riwayat
+    "admisi": {"admin", "dokter"},             # terima pasien rawat inap
+    "catatan_harian": {"dokter", "perawat"},   # catatan harian dan tanda vital
+    "pindah_kamar": {"admin", "perawat"},
+    "pulangkan": {"dokter"},
+    "tulis_rme": {"dokter"},                   # tulis, ubah, dan kirim RME
+}
+PERAN_INFO = {
+    "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
+    "dokter": ("Dokter", "Pemeriksaan, rekam medis, admisi, dan pemulangan pasien"),
+    "perawat": ("Perawat", "Pendaftaran pasien, tanda vital, catatan harian, dan pindah kamar"),
+}
+
+
+def bisa(aksi):
+    user = getattr(g, "user", None)
+    return bool(user) and user.role in IZIN.get(aksi, ())
+
+
+app.jinja_env.globals["bisa"] = bisa
+app.jinja_env.globals["PERAN_INFO"] = PERAN_INFO
+
+
+def izin_wajib(aksi):
+    def dekorator(f):
+        @wraps(f)
+        @login_required
+        def wrapper(*a, **k):
+            if not bisa(aksi):
+                abort(403)
+            return f(*a, **k)
+        return wrapper
+    return dekorator
+
+
 def parse_date(s):
     try:
         return datetime.strptime(s, "%Y-%m-%d").date()
@@ -441,8 +481,34 @@ def dashboard():
     terisi = RiwayatBed.query.filter(RiwayatBed.selesai.is_(None)).count()
     awal_hari = datetime.combine(date.today(), time.min)
     hari = date.today()
+    dirawat_semua = RawatInap.query.filter_by(status="dirawat").all()
+    ekstra = {}
+    if g.user.role == "admin":
+        ekstra = dict(
+            jml_pasien=Pasien.query.count(), jml_dokter=Dokter.query.count(),
+            jml_kamar=Kamar.query.count(), jml_rme=Rme.query.count(),
+            jml_akun=User.query.count(), jml_spesialis=db.session.query(Dokter.spesialis).distinct().count(),
+        )
+    elif g.user.role == "dokter":
+        # Akun dokter dihubungkan ke data dokter lewat nama yang sama.
+        dokter_saya = Dokter.query.filter_by(nama=g.user.nama).first()
+        pasien_saya = [r for r in dirawat_semua if dokter_saya and r.dokter_id == dokter_saya.id]
+        rme_saya = (Rme.query.filter_by(penulis_id=g.user.id)
+                    .order_by(Rme.waktu.desc()).limit(6).all())
+        ekstra = dict(
+            dokter_saya=dokter_saya, pasien_saya=pasien_saya, rme_saya=rme_saya,
+            rme_hari_ini=Rme.query.filter(Rme.penulis_id == g.user.id, Rme.waktu >= awal_hari).count(),
+            rme_total_saya=Rme.query.filter_by(penulis_id=g.user.id).count(),
+        )
+    else:  # perawat
+        belum_dicatat = [r for r in dirawat_semua
+                         if not any(c.waktu >= awal_hari for c in r.catatan)]
+        belum_dicatat.sort(key=lambda r: r.tgl_masuk)
+        ekstra = dict(belum_dicatat=belum_dicatat,
+                      sudah_dicatat=len(dirawat_semua) - len(belum_dicatat))
     return render_template(
         "dashboard.html",
+        **ekstra,
         total_bed=total_bed,
         dirawat=terisi,
         bed_kosong=total_bed - terisi,
@@ -502,7 +568,7 @@ def _isi_pasien(p, f, lahir):
 
 
 @app.route("/pasien/baru", methods=["GET", "POST"])
-@login_required
+@izin_wajib("daftar_pasien")
 def pasien_baru():
     if request.method == "POST":
         errors, lahir = _validasi_pasien(request.form)
@@ -525,7 +591,7 @@ def pasien_detail(id):
 
 
 @app.route("/pasien/<int:id>/ubah", methods=["GET", "POST"])
-@login_required
+@izin_wajib("ubah_pasien")
 def pasien_ubah(id):
     p = db.get_or_404(Pasien, id)
     if request.method == "POST":
@@ -563,7 +629,7 @@ def pasien_hapus(id):
 # Kamar & bed
 # --------------------------------------------------------------------------
 @app.route("/kamar")
-@login_required
+@izin_wajib("kelola_master")
 def kamar_list():
     q = request.args.get("q", "").strip()
     kelas = request.args.get("kelas", "")
@@ -665,7 +731,7 @@ def bed_hapus(id):
 # Dokter
 # --------------------------------------------------------------------------
 @app.route("/dokter", methods=["GET", "POST"])
-@login_required
+@izin_wajib("kelola_master")
 def dokter_list():
     if request.method == "POST":
         if g.user.role != "admin":
@@ -732,7 +798,7 @@ def rawat_list():
 
 
 @app.route("/rawat-inap/baru", methods=["GET", "POST"])
-@login_required
+@izin_wajib("admisi")
 def rawat_baru():
     dirawat_ids = db.session.query(RawatInap.pasien_id).filter(RawatInap.status == "dirawat")
     pasien_opts = Pasien.query.filter(~Pasien.id.in_(dirawat_ids)).order_by(Pasien.nama).all()
@@ -787,7 +853,7 @@ def rawat_detail(id):
 
 
 @app.route("/rawat-inap/<int:id>/catatan", methods=["POST"])
-@login_required
+@izin_wajib("catatan_harian")
 def catatan_tambah(id):
     r = db.get_or_404(RawatInap, id)
     if r.status != "dirawat":
@@ -814,7 +880,7 @@ def catatan_tambah(id):
 
 
 @app.route("/rawat-inap/<int:id>/pindah", methods=["POST"])
-@login_required
+@izin_wajib("pindah_kamar")
 def rawat_pindah(id):
     r = db.get_or_404(RawatInap, id)
     bed_baru = db.session.get(Bed, request.form.get("bed_id", type=int) or 0)
@@ -835,7 +901,7 @@ def rawat_pindah(id):
 
 
 @app.route("/rawat-inap/<int:id>/pulang", methods=["POST"])
-@login_required
+@izin_wajib("pulangkan")
 def rawat_pulang(id):
     r = db.get_or_404(RawatInap, id)
     f = request.form
@@ -930,7 +996,7 @@ def _form_dari_rme(r):
 
 
 def _boleh_ubah_rme(r):
-    return g.user.role == "admin" or r.penulis_id == g.user.id
+    return bisa("tulis_rme") and r.penulis_id == g.user.id
 
 
 @app.route("/rme")
@@ -972,7 +1038,7 @@ def rme_pasien(id):
 
 
 @app.route("/pasien/<int:id>/rme/baru", methods=["GET", "POST"])
-@login_required
+@izin_wajib("tulis_rme")
 def rme_baru(id):
     pasien = db.get_or_404(Pasien, id)
     if request.method == "POST":
@@ -1008,7 +1074,7 @@ def rme_detail(id):
 
 
 @app.route("/rme/<int:id>/kirim-satusehat", methods=["POST"])
-@login_required
+@izin_wajib("tulis_rme")
 def rme_kirim_satusehat(id):
     r = db.get_or_404(Rme, id)
     if not _boleh_ubah_rme(r):
@@ -1080,7 +1146,7 @@ def rme_kirim_satusehat(id):
 
 
 @app.route("/rme/<int:id>/ubah", methods=["GET", "POST"])
-@login_required
+@izin_wajib("tulis_rme")
 def rme_ubah(id):
     r = db.get_or_404(Rme, id)
     if not _boleh_ubah_rme(r):
@@ -1129,16 +1195,34 @@ def error(e):
 # --------------------------------------------------------------------------
 # Data contoh
 # --------------------------------------------------------------------------
+def daftar_akun():
+    """Akun demo. Password mudah diingat untuk presentasi; di hosting bisa diganti lewat variabel lingkungan."""
+    return [
+        ("admin", os.environ.get("SIMRS_ADMIN_PASSWORD", "admin000"), "Administrator RS", "admin"),
+        ("dokter", os.environ.get("SIMRS_DOCTOR_PASSWORD", "dokter000"),
+         "dr. Andi Prasetyo, Sp.PD", "dokter"),
+        ("perawat", os.environ.get("SIMRS_NURSE_PASSWORD", "perawat000"), "Ns. Lestari", "perawat"),
+    ]
+
+
+def sinkron_akun():
+    """Samakan password akun demo yang sudah ada dengan konfigurasi saat ini (tanpa perlu reset database)."""
+    berubah = False
+    for uname, pw, nama, role in daftar_akun():
+        u = User.query.filter_by(username=uname).first()
+        if u and (u.role != role or not check_password_hash(u.password_hash, pw)):
+            u.password_hash = generate_password_hash(pw)
+            u.role = role
+            berubah = True
+    if berubah:
+        db.session.commit()
+
+
 def seed():
     if User.query.first():
+        sinkron_akun()
         return
-    accounts = [
-        ("admin", os.environ.get("SIMRS_ADMIN_PASSWORD", "admin123"), "Administrator RS", "admin"),
-        ("dokter", os.environ.get("SIMRS_DOCTOR_PASSWORD", "dokter123"),
-         "dr. Andi Prasetyo, Sp.PD", "dokter"),
-        ("perawat", os.environ.get("SIMRS_NURSE_PASSWORD", "perawat123"), "Ns. Lestari", "perawat"),
-    ]
-    for uname, pw, nama, role in accounts:
+    for uname, pw, nama, role in daftar_akun():
         db.session.add(User(username=uname, password_hash=generate_password_hash(pw),
                             nama=nama, role=role))
 

@@ -3,7 +3,7 @@
 {% block title %}Pasien{% endblock %}
 {% block header %}
 <div><h1>Pasien</h1><p class="sub">{{ pagination.total }} pasien terdaftar</p></div>
-<a class="btn btn-primary" href="{{ url_for('pasien_baru') }}">Daftarkan pasien</a>
+{% if bisa('daftar_pasien') %}<a class="btn btn-primary" href="{{ url_for('pasien_baru') }}">Daftarkan pasien</a>{% endif %}
 {% endblock %}
 {% block content %}
 <form class="filters" method="get">
@@ -27,9 +27,9 @@
         <td>{{ p.penjamin }}</td>
         <td>{% if p.rawat_aktif %}<a class="pill pill-rawat" href="{{ url_for('rawat_detail', id=p.rawat_aktif.id) }}">Sedang dirawat</a>{% else %}<span class="text-muted">Tidak dirawat</span>{% endif %}</td>
         <td class="text-end actions">
-          {% if not p.rawat_aktif %}<a href="{{ url_for('rawat_baru', pasien_id=p.id) }}">Rawat inap</a>{% endif %}
+          {% if not p.rawat_aktif and bisa('admisi') %}<a href="{{ url_for('rawat_baru', pasien_id=p.id) }}">Rawat inap</a>{% endif %}
           <a href="{{ url_for('rme_pasien', id=p.id) }}">RME</a>
-          <a href="{{ url_for('pasien_ubah', id=p.id) }}">Ubah</a>
+          {% if bisa('ubah_pasien') %}<a href="{{ url_for('pasien_ubah', id=p.id) }}">Ubah</a>{% endif %}
         </td>
       </tr>
     {% else %}

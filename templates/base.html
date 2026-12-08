@@ -11,7 +11,7 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="{{ url_for('static', filename='style.css') }}" rel="stylesheet">
 </head>
-<body>
+<body class="peran-{{ user.role }}">
 <div class="shell">
   <header class="topbar">
     <div class="topbar-inner">
@@ -38,6 +38,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 11v6m-3-3h6"/></svg>
           <span>Rekam Medis</span>
         </a>
+        {% if bisa('kelola_master') %}
         <a href="{{ url_for('kamar_list') }}" class="{{ 'on' if ep.startswith('kamar') or ep.startswith('bed') }}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V7m0 9h18v4m-18-8h6V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3h6a2 2 0 0 1 2 2v2M6 20v1m13-1v1"/></svg>
           <span>Kamar &amp; Bed</span>
@@ -46,6 +47,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2M12 14v5m-2.5-2.5h5"/></svg>
           <span>Dokter</span>
         </a>
+        {% endif %}
       </nav>
 
       <div class="topbar-right">
@@ -55,7 +57,7 @@
         </div>
         <div class="who">
           <span class="user-avatar" aria-hidden="true">{{ user.nama[:1]|upper }}</span>
-          <div class="user-info"><strong>{{ user.nama }}</strong><small>{{ user.role|capitalize }}</small></div>
+          <div class="user-info"><strong>{{ user.nama }}</strong><small><span class="role-badge role-{{ user.role }}">{{ PERAN_INFO[user.role][0] }}</span></small></div>
           <form method="post" action="{{ url_for('logout') }}">{{ csrf() }}<button class="logout-btn" aria-label="Keluar" title="Keluar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m9-9h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/></svg></button></form>
         </div>
       </div>

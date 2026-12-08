@@ -50,17 +50,33 @@ tabelnya, jadi data yang sudah kamu input akan kembali ke data contoh.
 
 ## Akun contoh
 
-| Peran   | Username | Password   |
-|---------|----------|------------|
-| Admin   | admin    | admin123   |
-| Dokter  | dokter   | dokter123  |
-| Perawat | perawat  | perawat123 |
+| Peran   | Username | Password    |
+|---------|----------|-------------|
+| Admin   | admin    | admin000    |
+| Dokter  | dokter   | dokter000   |
+| Perawat | perawat  | perawat000  |
 
-Kredensial di atas hanya untuk lokal. Saat deploy, isi `SIMRS_ADMIN_PASSWORD`, `SIMRS_DOCTOR_PASSWORD`, dan
-`SIMRS_NURSE_PASSWORD` sebelum aplikasi pertama kali jalan, supaya akun dibuat dengan password baru.
+Password sederhana ini dibuat agar mudah saat demo. Untuk deploy publik, isi `SIMRS_ADMIN_PASSWORD`,
+`SIMRS_DOCTOR_PASSWORD`, dan `SIMRS_NURSE_PASSWORD`; password akun yang sudah ada ikut diperbarui otomatis
+saat aplikasi dimulai (`sinkron_akun`), tanpa perlu reset database.
 
-Admin boleh mengelola kamar, bed, dan dokter. Dokter dan perawat mengelola pasien, admisi, catatan, RME,
-pindah kamar, dan pemulangan.
+Tampilan dan hak akses tiap peran berbeda (dicek di server, bukan hanya disembunyikan di menu):
+
+| Fitur                              | Admin | Dokter | Perawat |
+|------------------------------------|:-----:|:------:|:-------:|
+| Kamar, bed, dan data dokter        | ya    | -      | -       |
+| Daftarkan pasien baru              | ya    | -      | ya      |
+| Ubah data pasien                   | ya    | ya     | ya      |
+| Admisi rawat inap                  | ya    | ya     | -       |
+| Catatan harian / tanda vital       | -     | ya     | ya      |
+| Pindah kamar                       | ya    | -      | ya      |
+| Pulangkan pasien                   | -     | ya     | -       |
+| Tulis, ubah, kirim RME SATUSEHAT   | -     | ya     | -       |
+| Hapus pasien / catatan RME         | ya    | -      | -       |
+
+Dashboard juga berbeda: admin melihat ringkasan data master, dokter melihat "Pasien Saya" (pasien dengan DPJP
+dokter itu, dihubungkan lewat nama yang sama dengan data dokter) dan RME terakhirnya, perawat melihat pasien
+yang belum dicatat hari ini.
 
 ## Fitur dan kriteria penilaian
 
@@ -118,9 +134,9 @@ pindah kamar, dan pemulangan.
        sys.path.insert(0, path)
    os.environ["DB_BACKEND"] = "sqlite"
    os.environ["SECRET_KEY"] = "<teks-acak-panjang>"
-   os.environ["SIMRS_ADMIN_PASSWORD"] = "<password-admin-baru>"
-   os.environ["SIMRS_DOCTOR_PASSWORD"] = "<password-dokter-baru>"
-   os.environ["SIMRS_NURSE_PASSWORD"] = "<password-perawat-baru>"
+   os.environ["SIMRS_ADMIN_PASSWORD"] = "admin000"
+   os.environ["SIMRS_DOCTOR_PASSWORD"] = "dokter000"
+   os.environ["SIMRS_NURSE_PASSWORD"] = "perawat000"
    from app import app as application
    ```
    Jangan unggah atau bagikan isi file WSGI ini. Kalau memakai akun berbayar dengan MySQL, ganti baris `DB_BACKEND`

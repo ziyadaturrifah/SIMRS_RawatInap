@@ -1866,3 +1866,47 @@ textarea.form-control {
     box-shadow: none;
   }
 }
+
+/* ===== Tampilan per peran ===== */
+.role-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: .68rem;
+  font-weight: 700;
+  letter-spacing: .02em;
+  background: #DAE8FB;
+  color: #0C0D45;
+}
+.role-badge.role-admin { background: #F2D2FF; color: #4a1d63; }
+.role-badge.role-dokter { background: #DAE8FB; color: #0C0D45; }
+.role-badge.role-perawat { background: #CFF1F3; color: #0b4b50; }
+
+.admin-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  border: 1px solid rgba(62, 91, 163, .18);
+  border-radius: 14px;
+  background: #fff;
+}
+.admin-strip > strong { font-size: .85rem; color: #0C0D45; }
+.admin-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-chips span, .admin-chips a {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #F2F5FC;
+  border: 1px solid rgba(62, 91, 163, .15);
+}
+.admin-chips span strong, .admin-chips a strong { font-size: 1rem; color: #3E5BA3; }
+.admin-chips span small, .admin-chips a small { color: #5b6070; }
+.admin-chips span.chip-warn { background: #FFF4DD; border-color: #F0C36B; }
+.admin-chips span.chip-warn strong { color: #9a5b00; }
+.alergi-tag { color: #b3261e; font-weight: 600; }
+.admin-chips a { text-decoration: none; } .admin-chips a:hover { border-color: #3E5BA3; }

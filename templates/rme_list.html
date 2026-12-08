@@ -2,7 +2,7 @@
 {% from "_macros.html" import pager with context %}
 {% block title %}Rekam medis{% endblock %}
 {% block header %}
-<div><h1>Rekam medis elektronik</h1><p class="sub">{{ pagination.total }} catatan pemeriksaan. Pilih pasien untuk menambah catatan baru.</p></div>
+<div><h1>Rekam medis elektronik</h1><p class="sub">{{ pagination.total }} catatan pemeriksaan. {% if bisa('tulis_rme') %}Pilih pasien untuk menambah catatan baru.{% endif %}</p></div>
 <a class="btn btn-primary" href="{{ url_for('pasien_list') }}">Pilih pasien</a>
 {% endblock %}
 {% block content %}

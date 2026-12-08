@@ -4,9 +4,9 @@
 {% block header %}
 <div><h1>{{ pasien.nama }}</h1><p class="sub">{{ pasien.no_rm }}</p></div>
 <div class="head-actions">
-  <a class="btn btn-outline-secondary" href="{{ url_for('pasien_ubah', id=pasien.id) }}">Ubah data</a>
+  {% if bisa('ubah_pasien') %}<a class="btn btn-outline-secondary" href="{{ url_for('pasien_ubah', id=pasien.id) }}">Ubah data</a>{% endif %}
   <a class="btn btn-outline-secondary" href="{{ url_for('rme_pasien', id=pasien.id) }}">Rekam medis ({{ pasien.rme|length }})</a>
-  {% if not pasien.rawat_aktif %}<a class="btn btn-primary" href="{{ url_for('rawat_baru', pasien_id=pasien.id) }}">Rawat inap</a>
+  {% if not pasien.rawat_aktif %}{% if bisa('admisi') %}<a class="btn btn-primary" href="{{ url_for('rawat_baru', pasien_id=pasien.id) }}">Rawat inap</a>{% endif %}
   {% else %}<a class="btn btn-primary" href="{{ url_for('rawat_detail', id=pasien.rawat_aktif.id) }}">Buka rawat inap aktif</a>{% endif %}
 </div>
 {% endblock %}
