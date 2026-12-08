@@ -174,6 +174,99 @@
       {% endfor %}
     </section>
 
+    {% if bisa('lihat_resep') %}
+    <section class="panel">
+      <h2>Resep dan obat</h2>
+      {% if r.pasien.alergi %}
+      <div class="alert alert-warning py-2">
+        <strong>Alergi pasien:</strong> {{ r.pasien.alergi }}
+        <div class="small">Peringatan kecocokan obat menggunakan pencocokan teks sederhana, bukan pengganti penilaian klinis.</div>
+      </div>
+      {% else %}
+      <p class="small text-warning">Alergi obat pasien belum dicatat.</p>
+      {% endif %}
+
+      {% if r.status == 'dirawat' and bisa('buat_resep') %}
+      <form method="post" action="{{ url_for('resep_baru', id=r.id) }}" class="panel bg-light">
+        {{ csrf() }}
+        <h3 class="h5">Buat resep</h3>
+        {% if obat_opts %}
+        <label class="form-label" for="obatResep">Obat</label>
+        <select class="form-select mb-2" id="obatResep" name="obat_id" required>
+          <option value="">Pilih obat dari master</option>
+          {% for obat in obat_opts %}
+          <option value="{{ obat.id }}">{{ obat.nama }} · {{ obat.bentuk }} · {{ obat.kekuatan }}{% if obat.kode_kfa %} · KFA {{ obat.kode_kfa }}{% else %} · KFA belum diverifikasi{% endif %}</option>
+          {% endfor %}
+        </select>
+        <div class="row g-2">
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="dosisResep">Dosis tiap pemberian</label>
+            <input class="form-control" id="dosisResep" name="dosis" type="number" min="0.001" max="100000" step="any" required>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="satuanDosis">Satuan dosis</label>
+            <select class="form-select" id="satuanDosis" name="satuan_dosis" required>
+              {% for satuan in SATUAN_DOSIS %}<option value="{{ satuan }}">{{ satuan }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="ruteResep">Rute</label>
+            <select class="form-select" id="ruteResep" name="rute" required>
+              {% for kode, label in RUTE_OBAT %}<option value="{{ kode }}">{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="frekuensiResep">Frekuensi (kali/hari)</label>
+            <input class="form-control" id="frekuensiResep" name="frekuensi" type="number" min="1" max="24" step="1" required>
+          </div>
+          <div class="col-6 col-md-4">
+            <label class="form-label" for="jumlahResep">Jumlah obat</label>
+            <input class="form-control" id="jumlahResep" name="jumlah" type="number" min="1" max="100000" step="1" required>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="aturanResep">Aturan pakai</label>
+            <input class="form-control" id="aturanResep" name="aturan_pakai" maxlength="255" placeholder="Contoh: sesudah makan">
+          </div>
+        </div>
+        <p class="form-text mt-2">Pastikan pilihan obat, dosis, dan rute sudah diverifikasi sebelum menyimpan.</p>
+        <button class="btn btn-primary">Simpan resep</button>
+        {% else %}
+        <p class="mb-0">Belum ada obat aktif di master. Hubungi admin untuk menambah obat.</p>
+        {% endif %}
+      </form>
+      {% endif %}
+
+      {% for item in r.resep_items %}
+      <article class="lab-order">
+        <div class="lab-order-heading">
+          <div>
+            <strong>{{ item.obat.nama }} {{ item.obat.kekuatan }}</strong>
+            <small class="d-block text-muted">{{ item.obat.bentuk }} · Diresepkan {{ item.waktu_order|tglwaktu }} oleh {{ item.penulis.nama }}</small>
+          </div>
+          <span class="pill pill-rawat">{{ item.satusehat_status }}</span>
+        </div>
+        <p class="mb-1">{{ item.dosis|string|replace('.', ',') }} {{ item.satuan_dosis }}, {{ item.rute }}, {{ item.frekuensi }} kali sehari · jumlah {{ item.jumlah }} {{ item.obat.bentuk|lower }}</p>
+        {% if item.aturan_pakai %}<p class="mb-1"><em>Aturan pakai:</em> {{ item.aturan_pakai }}</p>{% endif %}
+        {% set warning_alergi = peringatan_alergi_obat(r.pasien.alergi, item.obat) %}
+        {% if warning_alergi %}<div class="alert alert-warning py-2">{{ warning_alergi }}</div>{% endif %}
+        {% if item.satusehat_response %}<p class="small text-danger">{{ item.satusehat_response }}</p>{% endif %}
+        {% if bisa('kirim_resep') %}
+        {% set siap_kirim_resep = satusehat_resep_siap and r.satusehat_encounter_id and not r.satusehat_encounter_id.startswith('SIM-') and r.pasien.satusehat_ihs_id and r.dokter.satusehat_ihs_id and item.obat.kode_kfa %}
+        <form method="post" action="{{ url_for('resep_kirim_satusehat', id=item.id) }}">
+          {{ csrf() }}
+          <button class="btn btn-outline-primary btn-sm" {% if not siap_kirim_resep %}disabled{% endif %}>
+            {% if item.satusehat_status == 'terkirim' %}Perbarui di SATUSEHAT{% else %}Kirim ke SATUSEHAT{% endif %}
+          </button>
+          {% if not siap_kirim_resep %}<small class="text-muted">Perlu kredensial, IHS, Encounter asli, dan kode KFA terverifikasi.</small>{% endif %}
+        </form>
+        {% endif %}
+      </article>
+      {% else %}
+      <p class="empty mt-3 mb-0">Belum ada resep terstruktur untuk perawatan ini.</p>
+      {% endfor %}
+    </section>
+    {% endif %}
+
     <section class="panel">
       <h2>Perkembangan pasien</h2>
       {% for c in r.catatan %}

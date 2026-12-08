@@ -48,7 +48,7 @@
       <h2>Plan</h2>
       <p><em>Rencana:</em> {{ r.rencana or '-' }}</p>
       <p><em>Tindakan:</em> {{ r.tindakan or '-' }}</p>
-      <p><em>Resep:</em></p>
+      <p><em>Resep lama (teks bebas):</em></p>
       {% if r.resep %}<ul class="rx">{% for baris in r.resep.splitlines() if baris.strip() %}<li>{{ baris }}</li>{% endfor %}</ul>{% else %}<p>-</p>{% endif %}
     </section>
     {% if user.role == 'admin' %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf with context %}
+{% block title %}{{ 'Ubah obat' if obat else 'Tambah obat' }}{% endblock %}
+{% block header %}
+<div>
+  <h1>{{ 'Ubah obat' if obat else 'Tambah obat' }}</h1>
+  <p class="sub">Lengkapi identitas obat dan kode KFA yang sudah diverifikasi</p>
+</div>
+{% endblock %}
+{% block content %}
+<form method="post" class="panel form-narrow">
+  {{ csrf() }}
+  <label class="form-label" for="nama">Nama obat</label>
+  <input class="form-control mb-3" id="nama" name="nama" maxlength="120" value="{{ form.get('nama','') }}" required>
+
+  <label class="form-label" for="bentuk">Bentuk sediaan</label>
+  <input class="form-control mb-3" id="bentuk" name="bentuk" maxlength="50" value="{{ form.get('bentuk','') }}" placeholder="Contoh: tablet" required>
+
+  <label class="form-label" for="kekuatan">Kekuatan</label>
+  <input class="form-control mb-3" id="kekuatan" name="kekuatan" maxlength="50" value="{{ form.get('kekuatan','') }}" placeholder="Contoh: 500 mg" required>
+
+  <label class="form-label" for="kodeKfa">Kode KFA</label>
+  <input class="form-control mb-2" id="kodeKfa" name="kode_kfa" maxlength="64" value="{{ form.get('kode_kfa','') }}" autocomplete="off">
+  <div class="form-text mb-3">Opsional untuk pencatatan lokal. Pengiriman SATUSEHAT memerlukan kode KFA resmi dan terverifikasi.</div>
+
+  <div class="form-check mb-4">
+    <input class="form-check-input" id="aktif" name="aktif" type="checkbox" value="1" {{ 'checked' if form.get('aktif') == '1' }}>
+    <label class="form-check-label" for="aktif">Obat aktif untuk dipilih saat membuat resep</label>
+  </div>
+
+  <div class="form-actions">
+    <button class="btn btn-primary">Simpan obat</button>
+    <a class="btn btn-link" href="{{ url_for('obat_list') }}">Batal</a>
+  </div>
+</form>
+{% endblock %}

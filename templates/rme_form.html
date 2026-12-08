@@ -67,8 +67,7 @@
   <textarea class="form-control mb-3" id="renc" name="rencana" rows="2">{{ form.get('rencana','') or '' }}</textarea>
   <label class="form-label" for="tind">Tindakan</label>
   <textarea class="form-control mb-3" id="tind" name="tindakan" rows="2">{{ form.get('tindakan','') or '' }}</textarea>
-  <label class="form-label" for="resep">Resep obat</label>
-  <textarea class="form-control" id="resep" name="resep" rows="3" placeholder="Satu obat per baris, contoh: Paracetamol 500 mg 3x1">{{ form.get('resep','') or '' }}</textarea>
+  <div class="alert alert-info mb-0">Resep rawat inap dibuat terstruktur dari halaman detail rawat inap agar obat, dosis, rute, frekuensi, dan jumlah tercatat terpisah.</div>
 
   <div class="form-actions">
     <button class="btn btn-primary">Simpan catatan</button>

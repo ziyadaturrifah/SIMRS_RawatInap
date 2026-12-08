@@ -87,15 +87,21 @@ yang belum dicatat hari ini.
 |---|---|
 | Front-end | Dashboard peta bed, tampilan responsif (desktop dan HP), validasi form, pesan kesalahan jelas |
 | Menu pencarian | Pasien, rawat inap, kamar, dokter, dan **rekam medis** (nama, no. RM, diagnosa, kode ICD-10, keluhan, obat) |
-| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, biaya otomatis, RME per pasien, order dan hasil laboratorium |
-| Integrasi database | 11 tabel MySQL berelasi lewat SQLAlchemy |
+| Fungsionalitas | Admisi, catatan harian, pindah kamar, pemulangan, biaya otomatis, RME per pasien, resep terstruktur, order dan hasil laboratorium |
+| Integrasi database | 13 tabel MySQL berelasi lewat SQLAlchemy |
 | Kompleksitas dan kelengkapan | Login berperan, CSRF, paginasi, riwayat pindah kamar, BOR, RME format SOAP dengan ICD-10 |
 
 ### Rekam medis elektronik (RME)
 - Menu **Rekam medis**: semua catatan, bisa dicari dan difilter (jenis pelayanan, dokter).
 - Per pasien (menu Pasien > RME, atau tombol Rekam medis di detail pasien/rawat inap): alergi, riwayat penyakit, dan linimasa catatan.
-- Satu catatan memakai format **SOAP**: keluhan (S), tanda vital dan pemeriksaan (O), diagnosa dengan kode ICD-10 (A), rencana, tindakan, dan resep (P). BMI dihitung otomatis.
+- Satu catatan memakai format **SOAP**: keluhan (S), tanda vital dan pemeriksaan (O), diagnosa dengan kode ICD-10 (A), serta rencana dan tindakan (P). BMI dihitung otomatis.
 - Catatan bisa dikaitkan dengan rawat inap, dicetak, dan diubah oleh penulisnya atau admin. Hanya admin yang bisa menghapus.
+
+### Resep obat terstruktur
+- Dokter membuat resep dari halaman detail rawat inap; dokter dan perawat dapat melihat daftar resep serta peringatan kecocokan teks dengan alergi pasien.
+- Admin mengelola **Master Obat**: nama, bentuk, kekuatan, kode KFA, dan status aktif. Seed menyediakan 35 contoh obat tanpa mengarang kode KFA; lengkapi kode dari sumber resmi sebelum mengirim ke SATUSEHAT.
+- Resep menyimpan dosis, satuan dosis, rute, frekuensi harian, jumlah, dan aturan pakai. Resep teks bebas lama di RME tetap ditampilkan sebagai data historis, tetapi form RME baru tidak membuat resep teks.
+- Pengiriman ke SATUSEHAT membentuk `Medication` dan `MedicationRequest`. Pengiriman memerlukan kode KFA terverifikasi, kredensial, IHS Number pasien/dokter, dan Encounter SATUSEHAT asli. Peringatan alergi berbasis kecocokan teks sederhana dan bukan pengganti pemeriksaan klinis.
 
 ### Pengiriman hasil pemeriksaan ke SATUSEHAT
 - Dari detail RME, tombol **Kirim SATUSEHAT** mengirim tanda vital dan narasi pemeriksaan fisik sebagai FHIR R4 `Observation`.
@@ -121,7 +127,7 @@ yang belum dicatat hari ini.
 4. Pulangkan pasien: bed kosong lagi, total biaya kamar tersimpan.
 
 ## Struktur database
-`user`, `pasien` (+alergi, riwayat penyakit), `dokter`, `kamar` (1) - (N) `bed`, `rawat_inap`, `riwayat_bed`, `catatan`, `rme`.
+`user`, `pasien` (+alergi, riwayat penyakit), `dokter`, `kamar` (1) - (N) `bed`, `rawat_inap`, `riwayat_bed`, `catatan`, `rme`, `jenis_lab`, `order_lab`, `obat`, `resep_item`.
 
 ## Deploy demo online gratis (PythonAnywhere)
 1. Akun gratis PythonAnywhere **tidak menyediakan MySQL** (hanya akun berbayar), jadi di sana aplikasi memakai
