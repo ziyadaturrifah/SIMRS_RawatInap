@@ -120,6 +120,7 @@
     </form>
     {% endif %}
 
+    {% if bisa('lihat_hasil_lab') %}
     <section class="panel">
       <h2>Pemeriksaan laboratorium</h2>
       {% if r.status == 'dirawat' and bisa('order_lab') %}
@@ -181,6 +182,7 @@
       {% endif %}
       {% endfor %}
     </section>
+    {% endif %}
 
     {% if bisa('lihat_resep') %}
     <section class="panel">

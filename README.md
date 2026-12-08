@@ -73,6 +73,7 @@ Tampilan dan hak akses tiap peran berbeda (dicek di server, bukan hanya disembun
 | Pulangkan pasien                   | -     | ya     | -       |
 | Order laboratorium                 | -     | ya     | -       |
 | Isi hasil laboratorium             | ya    | -      | ya      |
+| Lihat hasil laboratorium           | ya    | ya     | ya      |
 | Tulis, ubah, kirim RME SATUSEHAT   | -     | ya     | -       |
 | Kirim order/hasil lab SATUSEHAT    | ya    | ya     | -       |
 | Hapus pasien / catatan RME         | ya    | -      | -       |
