@@ -1,67 +1,98 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf with context %}
 {% block title %}Terima pasien{% endblock %}
-{% block header %}<div><h1>Terima pasien rawat inap</h1><p class="sub">Admisi: pilih pasien, kode diagnosis awal ICD-10, dokter penanggung jawab, dan bed</p></div>{% endblock %}
+{% block header %}
+<div>
+  <h1>Terima Pasien Rawat Inap</h1>
+  <p class="sub">Admisi terintegrasi Master ICD-10 &amp; SATUSEHAT Encounter</p>
+</div>
+<div class="head-actions">
+  <a class="btn btn-outline-secondary" href="{{ url_for('pasien_baru') }}">+ Pasien Baru</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('rawat_list') }}">Daftar Rawat Inap</a>
+</div>
+{% endblock %}
 {% block content %}
 <form method="post" class="panel form-narrow">
   {{ csrf() }}
-  <div class="row g-3">
-    <div class="col-12">
-      <label class="form-label" for="pasien">Pasien</label>
-      <select class="form-select" id="pasien" name="pasien_id" required>
-        <option value="">Pilih pasien</option>
-        {% for p in pasien_opts %}<option value="{{ p.id }}" data-umur="{{ p.umur }}" {{ 'selected' if form.get('pasien_id')|string == p.id|string }}>{{ p.nama }} ({{ p.no_rm }})</option>{% endfor %}
-      </select>
-      <div class="form-text">Pasien baru? <a href="{{ url_for('pasien_baru') }}">Daftarkan dulu</a>. Pasien yang sedang dirawat tidak muncul di daftar.</div>
+  <div class="row g-4">
+    <div class="col-lg-6">
+      <div class="form-box">
+        <h2>1. Data Pasien &amp; Penempatan Kamar</h2>
+        <div class="row g-3">
+          <div class="col-12">
+            <label class="form-label" for="pasien">Pasien</label>
+            <select class="form-select" id="pasien" name="pasien_id" required>
+              <option value="">Pilih pasien yang akan dirawat</option>
+              {% for p in pasien_opts %}<option value="{{ p.id }}" data-umur="{{ p.umur }}" {{ 'selected' if form.get('pasien_id')|string == p.id|string }}>{{ p.nama }} ({{ p.no_rm }} · {{ p.umur }} th · {{ p.penjamin }})</option>{% endfor %}
+            </select>
+            <div class="form-text">Pasien yang sedang aktif dirawat tidak ditampilkan di daftar ini.</div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="bed">Kamar &amp; Bed Tersedia</label>
+            <select class="form-select" id="bed" name="bed_id" required>
+              <option value="">Pilih bed kosong</option>
+              {% for k, beds in kamar_opts %}
+              <optgroup label="{{ k.nama }} - {{ k.kelas }} - {{ k.tarif|rupiah }}/hari">
+                {% for b in beds %}<option value="{{ b.id }}" {{ 'selected' if form.get('bed_id')|string == b.id|string }}>{{ k.nama }}, Bed {{ b.nomor }}</option>{% endfor %}
+              </optgroup>
+              {% else %}
+              <option value="" disabled>Semua bed penuh</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="masuk">Tanggal &amp; Jam Masuk</label>
+            <input class="form-control" type="datetime-local" id="masuk" name="tgl_masuk" value="{{ form.get('tgl_masuk','') }}" required>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="dokter">Dokter Penanggung Jawab (DPJP)</label>
+            <select class="form-select" id="dokter" name="dokter_id" required>
+              <option value="">Pilih dokter DPJP</option>
+              {% for d in dokter_opts %}<option value="{{ d.id }}" data-spesialis="{{ d.spesialis }}" {{ 'selected' if form.get('dokter_id')|string == d.id|string }}>{{ d.nama }} — {{ d.spesialis }}</option>{% endfor %}
+            </select>
+            <div class="form-text" id="bidangHint">Pilih kode diagnosis ICD-10 di panel kanan agar dokter spesialis yang sesuai diurutkan paling atas.</div>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div class="col-12">
-      <label class="form-label" for="kodeIcd">Diagnosis awal (Master ICD-10)</label>
-      <input type="search" class="form-control mb-2" id="cariIcd" placeholder="Ketik kode ICD-10, nama penyakit, atau bidang spesialis untuk menyaring..." autocomplete="off">
-      <select class="form-select" id="kodeIcd" name="kode_icd" size="6" required>
-        {% for item in icd_opts %}
-        <option value="{{ item.kode }}"
-                data-bidang="{{ item.bidang or '' }}"
-                data-search="{{ item.kode|lower }} {{ item.nama|lower }} {{ (item.bidang or '')|lower }}"
-                {{ 'selected' if form.get('kode_icd') == item.kode }}>
-          {{ item.kode }} — {{ item.nama }}{% if item.bidang %} ({{ item.bidang }}){% endif %}
-        </option>
-        {% endfor %}
-      </select>
-      <div class="form-text" id="bidangHint">Pilih salah satu kode diagnosis ICD-10 di atas. Dokter spesialis yang sesuai akan diurutkan paling atas.</div>
-    </div>
-
-    <div class="col-md-6">
-      <label class="form-label" for="dokter">Dokter penanggung jawab</label>
-      <select class="form-select" id="dokter" name="dokter_id" required>
-        <option value="">Pilih dokter</option>
-        {% for d in dokter_opts %}<option value="{{ d.id }}" data-spesialis="{{ d.spesialis }}" {{ 'selected' if form.get('dokter_id')|string == d.id|string }}>{{ d.nama }}, {{ d.spesialis }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="col-md-6">
-      <label class="form-label" for="bed">Bed</label>
-      <select class="form-select" id="bed" name="bed_id" required>
-        <option value="">Pilih bed kosong</option>
-        {% for k, beds in kamar_opts %}
-        <optgroup label="{{ k.nama }} - {{ k.kelas }} - {{ k.tarif|rupiah }}/hari">
-          {% for b in beds %}<option value="{{ b.id }}" {{ 'selected' if form.get('bed_id')|string == b.id|string }}>{{ k.nama }}, Bed {{ b.nomor }}</option>{% endfor %}
-        </optgroup>
-        {% else %}
-        <option value="" disabled>Semua bed penuh</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="col-md-6">
-      <label class="form-label" for="masuk">Tanggal dan jam masuk</label>
-      <input class="form-control" type="datetime-local" id="masuk" name="tgl_masuk" value="{{ form.get('tgl_masuk','') }}" required>
-    </div>
-    <div class="col-12">
-      <label class="form-label" for="catatan">Keterangan klinis tambahan <span class="text-muted">(opsional)</span></label>
-      <input class="form-control" id="catatan" name="catatan" maxlength="180" value="{{ form.get('catatan','') }}" placeholder="Contoh: derajat II, dehidrasi sedang, atau keluhan penyerta" autocomplete="off">
+    <div class="col-lg-6">
+      <div class="form-box form-box-accent">
+        <h2>2. Diagnosis Awal (Master ICD-10)</h2>
+        <div class="row g-3">
+          <div class="col-12">
+            <label class="form-label" for="cariIcd">Pencarian Cepat Kode / Nama Penyakit</label>
+            <input type="search" class="form-control" id="cariIcd" placeholder="Ketik kode (mis. A91, J18.9) atau nama diagnosis / bidang..." autocomplete="off">
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="kodeIcd">Pilih Kode Diagnosis ICD-10</label>
+            <select class="form-select" id="kodeIcd" name="kode_icd" required>
+              <option value="">— Pilih kode diagnosis dari katalog ({{ icd_opts|length }} kode) —</option>
+              {% for item in icd_opts %}
+              <option value="{{ item.kode }}"
+                      data-nama="{{ item.nama }}"
+                      data-bidang="{{ item.bidang or '' }}"
+                      data-search="{{ item.kode|lower }} {{ item.nama|lower }} {{ (item.bidang or '')|lower }}"
+                      {{ 'selected' if form.get('kode_icd') == item.kode }}>
+                {{ item.kode }} — {{ item.nama }}{% if item.bidang %} ({{ item.bidang }}){% endif %}
+              </option>
+              {% endfor %}
+            </select>
+            <div class="icd-preview" id="icdPreview">
+              <strong>Diagnosis terpilih:</strong> <span id="icdPreviewText">Belum ada kode ICD-10 dipilih.</span>
+            </div>
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="catatan">Keterangan Klinis Tambahan <span class="text-muted fw-normal">(opsional)</span></label>
+            <input class="form-control" id="catatan" name="catatan" maxlength="180" value="{{ form.get('catatan','') }}" placeholder="Contoh: derajat II, dehidrasi sedang, atau keluhan penyerta" autocomplete="off">
+          </div>
+        </div>
+      </div>
     </div>
   </div>
+
   <div class="form-actions">
-    <button class="btn btn-primary">Terima pasien</button>
+    <button class="btn btn-primary">Terima &amp; Daftarkan Kunjungan</button>
     <a class="btn btn-link" href="{{ url_for('rawat_list') }}">Batal</a>
   </div>
 </form>
@@ -69,8 +100,9 @@
 (function () {
   var icd = document.getElementById("kodeIcd"), cari = document.getElementById("cariIcd");
   var dokter = document.getElementById("dokter"), pasien = document.getElementById("pasien");
-  var hint = document.getElementById("bidangHint");
-  var semuaIcd = Array.prototype.slice.call(icd.options);
+  var hint = document.getElementById("bidangHint"), preview = document.getElementById("icdPreviewText");
+  var placeholderOpt = icd.options[0];
+  var semuaIcd = Array.prototype.slice.call(icd.options, 1);
   var semuaDokter = Array.prototype.slice.call(dokter.querySelectorAll("option[data-spesialis]"));
   var awal = hint.textContent;
 
@@ -78,17 +110,30 @@
     var q = cari.value.trim().toLowerCase();
     var terpilih = icd.value;
     icd.innerHTML = "";
-    semuaIcd.forEach(function (opt) {
-      if (!q || (opt.dataset.search || "").indexOf(q) >= 0 || opt.value === terpilih) {
-        icd.appendChild(opt);
-      }
+    var cocokList = semuaIcd.filter(function (opt) {
+      return !q || (opt.dataset.search || "").indexOf(q) >= 0 || opt.value === terpilih;
     });
-    if (terpilih) icd.value = terpilih;
+    placeholderOpt.textContent = q
+      ? "— Ditemukan " + cocokList.length + " kode ICD-10 —"
+      : "— Pilih kode diagnosis dari katalog (" + semuaIcd.length + " kode) —";
+    icd.appendChild(placeholderOpt);
+    cocokList.forEach(function (opt) { icd.appendChild(opt); });
+    if (terpilih) {
+      icd.value = terpilih;
+    } else if (q && cocokList.length === 1) {
+      icd.value = cocokList[0].value;
+      susun();
+    }
   });
 
   function bidang() {
     var k = icd.options[icd.selectedIndex];
-    if (!k || !k.dataset.bidang) return [];
+    if (!k || !k.value) {
+      preview.textContent = "Belum ada kode ICD-10 dipilih.";
+      return [];
+    }
+    preview.textContent = k.value + " — " + (k.dataset.nama || "") + (k.dataset.bidang ? " · Bidang " + k.dataset.bidang : "");
+    if (!k.dataset.bidang) return [];
     var hasil = [k.dataset.bidang];
     var p = pasien.options[pasien.selectedIndex];
     var umur = p && p.dataset.umur ? parseInt(p.dataset.umur, 10) : null;
@@ -121,9 +166,9 @@
     dokter.value = pilih;
     var d = dokter.options[dokter.selectedIndex];
     if (d && d.dataset.spesialis && b.indexOf(d.dataset.spesialis) < 0) {
-      hint.innerHTML = "<span class=\"text-danger\">Dokter yang dipilih bukan bidang " + b.join(" / ") + ". Pilih dokter di bagian atas daftar, kecuali memang disengaja.</span>";
+      hint.innerHTML = "<span class=\"text-danger fw-semibold\">Dokter yang dipilih bukan bidang " + b.join(" / ") + ".</span>";
     } else {
-      hint.textContent = "Bidang yang sesuai: " + b.join(" / ") + (b[0] === "Anak" && b.length > 1 ? " (pasien anak, dokter anak diutamakan)" : "") + ". " + cocok.length + " dokter ditampilkan paling atas.";
+      hint.textContent = "Rekomendasi spesialis: " + b.join(" / ") + " (" + cocok.length + " dokter di urutan teratas).";
     }
   }
 
