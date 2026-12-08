@@ -23,6 +23,13 @@
         <div><h2 class="mb-0">{{ k.nama }}</h2><small class="text-muted">{{ k.kelas }}, {{ k.tarif|rupiah }} per hari</small></div>
         {% if user.role == 'admin' %}<a href="{{ url_for('kamar_ubah', id=k.id) }}">Ubah</a>{% endif %}
       </div>
+      {% if user.role == 'admin' %}
+      <div class="small mb-2">ID Location SATUSEHAT:
+        {% if k.satusehat_location_id %}<strong>{{ k.satusehat_location_id }}</strong>{% if k.satusehat_location_id.startswith('SIM-') %} <span class="badge text-bg-light border">Simulasi</span>{% endif %}
+        {% else %}<span class="text-muted">belum terdaftar</span>
+        <form method="post" action="{{ url_for('kamar_location_simulasi', id=k.id) }}" class="d-inline ms-1">{{ csrf() }}<button class="btn btn-sm btn-primary">Daftarkan ke SATUSEHAT (simulasi)</button></form>{% endif %}
+      </div>
+      {% endif %}
       <ul class="bedlist">
         {% for b in k.beds %}
         <li>
