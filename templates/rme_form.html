@@ -43,10 +43,11 @@
   <details class="mb-4">
     <summary class="form-label">Rujukan SATUSEHAT</summary>
     <div class="row g-3 mt-1">
-      <div class="col-md-6"><label class="form-label" for="satusehat-encounter">ID Encounter SATUSEHAT</label>
+      <div class="col-md-6"><label class="form-label" for="satusehat-encounter">ID Encounter SATUSEHAT <span class="text-muted fw-normal">(opsional)</span></label>
         <input class="form-control" id="satusehat-encounter" name="satusehat_encounter_id" maxlength="64" value="{{ form.get('satusehat_encounter_id','') or '' }}" autocomplete="off"></div>
-      <div class="col-md-6"><label class="form-label" for="satusehat-practitioner">IHS Number praktisi</label>
+      <div class="col-md-6"><label class="form-label" for="satusehat-practitioner">IHS Number praktisi <span class="text-muted fw-normal">(opsional)</span></label>
         <input class="form-control" id="satusehat-practitioner" name="satusehat_practitioner_id" maxlength="64" value="{{ form.get('satusehat_practitioner_id','') or '' }}" autocomplete="off"></div>
+      <div class="col-12"><p class="form-text mb-0">Kosongkan untuk RME rawat inap: ID Encounter diambil otomatis dari kunjungan rawat inap, dan IHS Number dari data dokter.</p></div>
     </div>
   </details>
   <label class="form-label" for="pem">Pemeriksaan fisik dan penunjang</label>

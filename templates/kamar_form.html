@@ -14,7 +14,10 @@
         {% for k in KELAS %}<option {{ 'selected' if form.get('kelas') == k }}>{{ k }}</option>{% endfor %}
       </select></div>
     <div class="col-md-6"><label class="form-label" for="tarif">Tarif per hari (Rp)</label>
-      <input class="form-control" type="number" min="1" step="1000" id="tarif" name="tarif" value="{{ form.get('tarif','') }}" required></div>
+      <input class="form-control" type="number" min="1000" step="1000" id="tarif" name="tarif" value="{{ form.get('tarif','') }}" required></div>
+    <div class="col-md-6"><label class="form-label" for="ssloc">ID Location SATUSEHAT <span class="text-muted fw-normal">(opsional)</span></label>
+      <input class="form-control" id="ssloc" name="satusehat_location_id" maxlength="64" value="{{ form.get('satusehat_location_id','') or '' }}" autocomplete="off">
+      <p class="form-text mb-0">Didapat setelah kamar didaftarkan sebagai Location di SATUSEHAT.</p></div>
     {% if not kamar %}
     <div class="col-md-6"><label class="form-label" for="jumlah">Jumlah bed</label>
       <input class="form-control" type="number" min="1" max="20" id="jumlah" name="jumlah_bed" value="{{ form.get('jumlah_bed','1') }}" required></div>

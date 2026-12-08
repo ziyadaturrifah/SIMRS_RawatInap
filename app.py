@@ -25,7 +25,8 @@ from flask import (Flask, abort, flash, g, redirect, render_template, request,
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
-from satusehat import build_observations, get_access_token, satusehat_config, send_observation
+from satusehat import (build_encounter, build_observations, get_access_token, satusehat_config,
+                       send_observation, send_resource)
 
 def tentukan_database():
     """Kembalikan (uri, nama_backend). Urutan: DATABASE_URL, SQLite (bila diminta), MySQL XAMPP."""
@@ -147,6 +148,7 @@ class Dokter(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     nama = db.Column(db.String(120), nullable=False)
     spesialis = db.Column(db.String(80), nullable=False)
+    satusehat_ihs_id = db.Column(db.String(64))   # IHS Number Practitioner
     rawat = db.relationship("RawatInap", back_populates="dokter")
 
 
@@ -155,6 +157,7 @@ class Kamar(db.Model):
     nama = db.Column(db.String(60), unique=True, nullable=False)
     kelas = db.Column(db.String(20), nullable=False)
     tarif = db.Column(db.Integer, nullable=False)  # rupiah per hari
+    satusehat_location_id = db.Column(db.String(64))   # ID Location kamar di SATUSEHAT
     beds = db.relationship("Bed", back_populates="kamar", order_by="Bed.nomor",
                            cascade="all, delete-orphan")
 
@@ -191,6 +194,12 @@ class RawatInap(db.Model):
     cara_pulang = db.Column(db.String(60))
     ringkasan_pulang = db.Column(db.Text)
     total_biaya = db.Column(db.Integer)  # terisi saat pasien pulang
+    # Encounter SATUSEHAT: dibuat saat admisi, diperbarui saat pindah kamar, ditutup saat pulang.
+    satusehat_encounter_id = db.Column(db.String(64))
+    satusehat_status = db.Column(db.String(20), default="belum dikirim")
+    satusehat_dikirim_pada = db.Column(db.DateTime)
+    satusehat_response = db.Column(db.Text)
+    satusehat_hash = db.Column(db.String(64))
     pasien = db.relationship("Pasien", back_populates="rawat")
     dokter = db.relationship("Dokter", back_populates="rawat")
     riwayat_bed = db.relationship("RiwayatBed", back_populates="rawat",
@@ -377,6 +386,7 @@ IZIN = {
     "pindah_kamar": {"admin", "perawat"},
     "pulangkan": {"dokter"},
     "tulis_rme": {"dokter"},                   # tulis, ubah, dan kirim RME
+    "kirim_kunjungan": {"admin", "dokter"},    # kirim ulang Encounter rawat inap ke SATUSEHAT
 }
 PERAN_INFO = {
     "admin": ("Administrator", "Mengelola kamar, bed, dokter, dan data master"),
@@ -674,7 +684,8 @@ def kamar_baru():
         if not 1 <= jumlah <= 20:
             errors.append("Jumlah bed harus antara 1 dan 20.")
         if not errors:
-            k = Kamar(nama=nama, kelas=request.form["kelas"], tarif=tarif)
+            k = Kamar(nama=nama, kelas=request.form["kelas"], tarif=tarif,
+                      satusehat_location_id=request.form.get("satusehat_location_id", "").strip()[:64] or None)
             k.beds = [Bed(nomor=i) for i in range(1, jumlah + 1)]
             db.session.add(k)
             db.session.commit()
@@ -693,6 +704,7 @@ def kamar_ubah(id):
         errors, nama, tarif = _validasi_kamar(request.form, k.id)
         if not errors:
             k.nama, k.kelas, k.tarif = nama, request.form["kelas"], tarif
+            k.satusehat_location_id = request.form.get("satusehat_location_id", "").strip()[:64] or None
             db.session.commit()
             flash("Data kamar diperbarui. Pasien yang sudah masuk tetap memakai tarif lama.", "success")
             return redirect(url_for("kamar_list"))
@@ -700,7 +712,8 @@ def kamar_ubah(id):
             flash(e, "danger")
         return render_template("kamar_form.html", kamar=k, form=request.form)
     return render_template("kamar_form.html", kamar=k,
-                           form=dict(nama=k.nama, kelas=k.kelas, tarif=k.tarif))
+                           form=dict(nama=k.nama, kelas=k.kelas, tarif=k.tarif,
+                                     satusehat_location_id=k.satusehat_location_id or ""))
 
 
 @app.route("/kamar/<int:id>/tambah-bed", methods=["POST"])
@@ -751,6 +764,16 @@ def dokter_list():
         like = f"%{q}%"
         query = query.filter(or_(Dokter.nama.ilike(like), Dokter.spesialis.ilike(like)))
     return render_template("dokter_list.html", dokter=query.order_by(Dokter.nama).all(), q=q)
+
+
+@app.route("/dokter/<int:id>/ihs", methods=["POST"])
+@izin_wajib("kelola_master")
+def dokter_ihs(id):
+    d = db.get_or_404(Dokter, id)
+    d.satusehat_ihs_id = request.form.get("satusehat_ihs_id", "").strip()[:64] or None
+    db.session.commit()
+    flash(f"IHS Number {d.nama} disimpan.", "success")
+    return redirect(url_for("dokter_list", q=request.args.get("q", "")))
 
 
 @app.route("/dokter/<int:id>/hapus", methods=["POST"])
@@ -832,6 +855,7 @@ def rawat_baru():
             db.session.add(r)
             db.session.commit()
             flash(f"{pasien.nama} diterima di {bed.label}.", "success")
+            sinkron_encounter(r)
             return redirect(url_for("rawat_detail", id=r.id))
         for e in errors:
             flash(e, "danger")
@@ -849,7 +873,185 @@ def rawat_baru():
 def rawat_detail(id):
     r = db.get_or_404(RawatInap, id)
     return render_template("rawat_detail.html", r=r, kamar_opts=kamar_tersedia(),
-                           sekarang=dt_input(datetime.now()))
+                           sekarang=dt_input(datetime.now()), syarat_ss=syarat_encounter(r),
+                           pratinjau_ss=pratinjau_teks(r), mode_simulasi=not satusehat_siap())
+
+
+# --------------------------------------------------------------------------
+# SATUSEHAT: Encounter rawat inap
+# --------------------------------------------------------------------------
+def satusehat_siap():
+    c = satusehat_config()
+    return all((c["client_id"], c["client_secret"], c["organization_id"]))
+
+
+def ke_utc(d):
+    """Waktu di SIMRS disimpan sebagai WIB tanpa zona. SATUSEHAT meminta UTC (+00:00)."""
+    return (d - timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%S+00:00") if d else None
+
+
+def syarat_encounter(r):
+    """Daftar cek syarat pengiriman yang ditampilkan di panel Kunjungan SATUSEHAT."""
+    kamar = []
+    for rb in r.riwayat_bed:
+        if rb.bed.kamar not in kamar:
+            kamar.append(rb.bed.kamar)
+    nama_kamar = ", ".join(k.nama for k in kamar)
+    return [  # (teks bila sudah, teks bila belum, terpenuhi, tautan perbaikan)
+        ("IHS Number pasien sudah ada", "IHS Number pasien belum diisi",
+         bool(r.pasien.satusehat_ihs_id), url_for("pasien_ubah", id=r.pasien_id) if bisa("ubah_pasien") else None),
+        (f"IHS Number dokter DPJP ({r.dokter.nama}) sudah ada", f"IHS Number dokter DPJP ({r.dokter.nama}) belum diisi admin",
+         bool(r.dokter.satusehat_ihs_id), url_for("dokter_list") if bisa("kelola_master") else None),
+        (f"ID Location kamar {nama_kamar} sudah ada", f"ID Location kamar {nama_kamar} belum diisi admin",
+         all(k.satusehat_location_id for k in kamar), url_for("kamar_list") if bisa("kelola_master") else None),
+        ("Akun SATUSEHAT rumah sakit sudah diatur" if satusehat_siap() else
+         "Mode simulasi: data dibentuk dan dicatat di SIMRS, tidak dikirim ke server Kemenkes",
+         "", True, None),
+    ]
+
+
+def data_encounter(r):
+    """Kumpulkan data rawat inap menjadi bentuk yang dipahami build_encounter()."""
+    selesai = r.tgl_keluar if r.status == "pulang" else None
+    lama_jam = ((selesai or datetime.now()) - r.tgl_masuk).total_seconds() / 3600
+    return {
+        "no_rawat": r.no_rawat,
+        "patient_id": r.pasien.satusehat_ihs_id,
+        "patient_name": r.pasien.nama,
+        "practitioner_id": r.dokter.satusehat_ihs_id,
+        "practitioner_name": r.dokter.nama,
+        "mulai": ke_utc(r.tgl_masuk),
+        "selesai": ke_utc(selesai),
+        "cara_pulang": r.cara_pulang,
+        "lama_jam": lama_jam,
+        "lokasi": [{
+            "location_id": rb.bed.kamar.satusehat_location_id,
+            "nama": rb.bed.label,
+            "kelas": rb.bed.kamar.kelas,
+            "mulai": ke_utc(rb.mulai),
+            "selesai": ke_utc(rb.selesai),
+        } for rb in r.riwayat_bed],
+    }
+
+
+ORG_SIMULASI = "ORG-SIMULASI"
+
+
+def pratinjau_encounter(r):
+    """(encounter, pesan_error) untuk ditampilkan di panel. Tidak mengirim apa pun."""
+    org = satusehat_config()["organization_id"] or ORG_SIMULASI
+    try:
+        return build_encounter(data_encounter(r), org), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def ringkasan_encounter(r, encounter):
+    """Hanya yang ditambahkan untuk SATUSEHAT (nomor IHS dan kode). Nama pasien, dokter, kamar,
+    dan waktu tidak diulang karena sudah tampil di kotak Ringkasan."""
+    status = {"in-progress": "Sedang dirawat", "finished": "Selesai, pasien pulang"}
+    baris = [
+        ("IHS Number pasien", r.pasien.satusehat_ihs_id),
+        ("IHS Number dokter DPJP", r.dokter.satusehat_ihs_id),
+        ("Status kunjungan", f"{status.get(encounter['status'], encounter['status'])} \u2192 kode {encounter['status']}"),
+    ]
+    for rb, lok in zip(r.riwayat_bed, encounter["location"]):
+        kelas = lok["extension"][0]["extension"]
+        kode_kelas = kelas[0]["valueCodeableConcept"]["coding"][0]
+        perubahan = kelas[1]["valueCodeableConcept"]["coding"][0]
+        id_lokasi = lok["location"]["reference"].split("/", 1)[1]
+        baris.append((f"Kamar {rb.bed.kamar.nama}",
+                      f"ID Location {id_lokasi} \u00b7 {kode_kelas['display']} \u2192 kode {kode_kelas['code']}"
+                      f" \u00b7 {perubahan['display']} \u2192 kode {perubahan['code']}"))
+    if encounter.get("hospitalization"):
+        cara = encounter["hospitalization"]["dischargeDisposition"]["coding"][0]["code"]
+        baris.append(("Cara pulang", f"{r.cara_pulang} \u2192 kode {cara}"))
+    return baris
+
+
+def pratinjau_teks(r):
+    """Encounter dalam bentuk teks JSON yang rapi untuk ditampilkan, atau pesan data yang kurang."""
+    encounter, error = pratinjau_encounter(r)
+    if not encounter:
+        return None, error, []
+    return json.dumps(encounter, indent=2, ensure_ascii=False), None, ringkasan_encounter(r, encounter)
+
+
+def simulasi_encounter(r, manual=False):
+    """Mode simulasi (belum ada akun sandbox): Encounter dibentuk dan dicatat di SIMRS
+    seolah-olah terkirim, tetapi tidak dikirim ke server SATUSEHAT."""
+    encounter, error = pratinjau_encounter(r)
+    r.satusehat_dikirim_pada = datetime.now()
+    if error:
+        r.satusehat_status = "gagal"
+        r.satusehat_response = error
+        db.session.commit()
+        flash(f"Kunjungan belum tercatat (simulasi SATUSEHAT): {error}", "warning")
+        return
+    digest = hashlib.sha256(json.dumps(encounter, sort_keys=True, ensure_ascii=False)
+                            .encode("utf-8")).hexdigest()
+    if r.satusehat_encounter_id and r.satusehat_hash == digest:
+        if manual:
+            flash("Data kunjungan tidak berubah sejak pencatatan terakhir.", "success")
+        return
+    baru = not r.satusehat_encounter_id
+    r.satusehat_encounter_id = r.satusehat_encounter_id or f"SIM-{secrets.token_hex(6)}"
+    r.satusehat_hash = digest
+    r.satusehat_status = "selesai" if r.status == "pulang" else "terkirim"
+    r.satusehat_response = "Simulasi: Encounter dibentuk dan dicatat di SIMRS, tidak dikirim ke server Kemenkes."
+    db.session.commit()
+    aksi = "ditutup" if r.status == "pulang" else ("tercatat" if baru else "diperbarui")
+    flash(f"Kunjungan {aksi} (simulasi SATUSEHAT).", "success")
+
+
+def sinkron_encounter(r, manual=False):
+    """Kirim atau perbarui Encounter. Tidak pernah menggagalkan admisi, pindah kamar, atau pemulangan:
+    bila gagal, status disimpan dan petugas bisa menekan "Kirim ulang" di halaman detail."""
+    if not satusehat_siap():
+        simulasi_encounter(r, manual)
+        return
+    config = satusehat_config()
+    try:
+        encounter = build_encounter(data_encounter(r), config["organization_id"])
+        digest = hashlib.sha256(json.dumps(encounter, sort_keys=True, ensure_ascii=False)
+                                .encode("utf-8")).hexdigest()
+        if r.satusehat_encounter_id and r.satusehat_hash == digest:
+            if manual:
+                flash("Data kunjungan tidak berubah sejak pengiriman terakhir.", "success")
+            return
+        token = get_access_token(config["client_id"], config["client_secret"], config["auth_url"])
+        status, response = send_resource(encounter, config["api_url"], token,
+                                         resource_id=r.satusehat_encounter_id)
+        r.satusehat_dikirim_pada = datetime.now()
+        if status is not None and 200 <= status < 300:
+            sudah_ada = bool(r.satusehat_encounter_id)
+            r.satusehat_encounter_id = response.get("id", r.satusehat_encounter_id)
+            r.satusehat_hash = digest
+            r.satusehat_status = "selesai" if r.status == "pulang" else "terkirim"
+            r.satusehat_response = None
+            if r.status == "pulang":
+                flash("Kunjungan di SATUSEHAT ditutup.", "success")
+            else:
+                flash("Kunjungan di SATUSEHAT diperbarui." if sudah_ada else "Kunjungan tercatat di SATUSEHAT.",
+                      "success")
+        else:
+            r.satusehat_status = "gagal"
+            r.satusehat_response = f"HTTP {status or 'jaringan'}: {json.dumps(response, ensure_ascii=False)[:1500]}"
+            flash("Kunjungan belum terkirim ke SATUSEHAT. Coba kirim ulang dari halaman ini.", "warning")
+    except (ValueError, RuntimeError) as exc:
+        r.satusehat_status = "gagal"
+        r.satusehat_dikirim_pada = datetime.now()
+        r.satusehat_response = str(exc)[:2000]
+        flash(f"Kunjungan belum terkirim ke SATUSEHAT: {exc}", "warning")
+    db.session.commit()
+
+
+@app.route("/rawat-inap/<int:id>/kirim-satusehat", methods=["POST"])
+@izin_wajib("kirim_kunjungan")
+def rawat_kirim_satusehat(id):
+    r = db.get_or_404(RawatInap, id)
+    sinkron_encounter(r, manual=True)
+    return redirect(url_for("rawat_detail", id=r.id))
 
 
 @app.route("/rawat-inap/<int:id>/catatan", methods=["POST"])
@@ -897,6 +1099,7 @@ def rawat_pindah(id):
         r.riwayat_bed.append(RiwayatBed(bed=bed_baru, mulai=sekarang, tarif=tarif))
         db.session.commit()
         flash(f"Pasien dipindahkan ke {bed_baru.label}.", "success")
+        sinkron_encounter(r)
     return redirect(url_for("rawat_detail", id=id))
 
 
@@ -923,6 +1126,7 @@ def rawat_pulang(id):
         r.total_biaya = sum(x.biaya for x in r.riwayat_bed)
         db.session.commit()
         flash(f"{r.pasien.nama} dipulangkan. Total biaya kamar {rupiah(r.total_biaya)}.", "success")
+        sinkron_encounter(r)
     return redirect(url_for("rawat_detail", id=id))
 
 
@@ -1101,8 +1305,8 @@ def rme_kirim_satusehat(id):
                 "pemeriksaan": r.pemeriksaan,
             },
             r.pasien.satusehat_ihs_id,
-            r.satusehat_practitioner_id,
-            r.satusehat_encounter_id,
+            r.satusehat_practitioner_id or (r.dokter.satusehat_ihs_id if r.dokter else None),
+            r.satusehat_encounter_id or (r.rawat.satusehat_encounter_id if r.rawat else None),
             config["organization_id"],
             r.id,
         )
@@ -1507,10 +1711,18 @@ with app.app_context():
             "satusehat_practitioner_id": "VARCHAR(64)",
             "satusehat_status": "VARCHAR(20)",
             "satusehat_dikirim_pada": "DATETIME",
-                        "satusehat_dikirim_pada": "TIMESTAMP",
             "satusehat_response": "TEXT",
             "satusehat_observation_ids": "TEXT",
         },
+        "rawat_inap": {
+            "satusehat_encounter_id": "VARCHAR(64)",
+            "satusehat_status": "VARCHAR(20)",
+            "satusehat_dikirim_pada": "DATETIME",
+            "satusehat_response": "TEXT",
+            "satusehat_hash": "VARCHAR(64)",
+        },
+        "dokter": {"satusehat_ihs_id": "VARCHAR(64)"},
+        "kamar": {"satusehat_location_id": "VARCHAR(64)"},
     }
     with db.engine.begin() as connection:
         inspector = inspect(db.engine)
