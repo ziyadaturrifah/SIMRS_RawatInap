@@ -543,6 +543,7 @@ IZIN = {
     "kirim_kunjungan": {"admin", "dokter"},    # kirim ulang Encounter rawat inap ke SATUSEHAT
     "order_lab": {"dokter"},
     "isi_hasil_lab": {"admin", "perawat"},
+    "lihat_hasil_lab": {"admin", "dokter", "perawat"},
     "kirim_lab": {"admin", "dokter"},
     "lihat_resep": {"dokter", "perawat"},
     "buat_resep": {"dokter"},
