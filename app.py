@@ -21,7 +21,7 @@ from urllib.parse import quote_plus, urlsplit, urlunsplit
 from datetime import date, datetime, time, timedelta
 from functools import wraps
 
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template, request,
                    session, url_for)
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import case, func, inspect, or_
@@ -2809,6 +2809,133 @@ def rme_hapus(id):
 # --------------------------------------------------------------------------
 # Error page
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# Pratinjau payload FHIR (untuk penguji: isi resource yang akan dikirim ke SATUSEHAT)
+# --------------------------------------------------------------------------
+def _id_pratinjau(nilai, cadangan):
+    """Pakai ID SATUSEHAT bila ada; bila belum, pakai ID contoh agar payload tetap bisa dilihat."""
+    return nilai or cadangan
+
+
+def _peringatan_umum(pasien, dokter, encounter_id):
+    hasil = []
+    if not pasien.satusehat_ihs_id:
+        hasil.append("IHS Number pasien belum diisi (payload memakai ID contoh).")
+    if dokter is not None and not dokter.satusehat_ihs_id:
+        hasil.append("IHS Number dokter belum diisi (payload memakai ID contoh).")
+    if not encounter_id:
+        hasil.append("Encounter belum tercatat (payload memakai ID contoh).")
+    elif encounter_id.startswith("SIM-"):
+        hasil.append("Encounter masih ID simulasi, bukan ID asli SATUSEHAT.")
+    if not satusehat_siap():
+        hasil.append("Kredensial SATUSEHAT belum diatur: mode simulasi, data tidak dikirim ke server Kemenkes.")
+    return hasil
+
+
+def _payload_resep(item):
+    r = item.rawat
+    org = satusehat_config()["organization_id"] or ORG_SIMULASI
+    pid = _id_pratinjau(r.pasien.satusehat_ihs_id, f"SIM-PATIENT-{r.pasien_id}")
+    eid = _id_pratinjau(r.satusehat_encounter_id, f"SIM-ENCOUNTER-{r.id}")
+    prid = _id_pratinjau(r.dokter.satusehat_ihs_id, f"SIM-PRACTITIONER-{r.dokter_id}")
+    med_id = _id_pratinjau(item.satusehat_medication_id, f"SIM-MED-{item.id}")
+    peringatan = _peringatan_umum(r.pasien, r.dokter, r.satusehat_encounter_id)
+    if not item.obat.kode_kfa:
+        peringatan.append("Kode KFA obat belum diisi; pengiriman sungguhan memerlukan kode KFA terverifikasi.")
+    resources = [
+        ("Medication", build_medication(item.obat, simulation=True)),
+        ("MedicationRequest", build_medication_request(item, pid, eid, prid, org, med_id)),
+    ]
+    pemetaan = [("Obat dan kekuatan", "Medication.code"), ("Kode KFA", "Medication.code.coding"),
+                ("Pasien", "MedicationRequest.subject"), ("Kunjungan", "MedicationRequest.encounter"),
+                ("Dokter", "MedicationRequest.requester"), ("Dosis dan aturan", "dosageInstruction")]
+    return resources, peringatan, pemetaan
+
+
+def _payload_lab(order):
+    r = order.rawat
+    org = satusehat_config()["organization_id"] or ORG_SIMULASI
+    pid = _id_pratinjau(r.pasien.satusehat_ihs_id, f"SIM-PATIENT-{r.pasien_id}")
+    eid = _id_pratinjau(r.satusehat_encounter_id, f"SIM-ENCOUNTER-{r.id}")
+    prid = _id_pratinjau(r.dokter.satusehat_ihs_id, f"SIM-PRACTITIONER-{r.dokter_id}")
+    sr_id = _id_pratinjau(order.satusehat_service_request_id, f"SIM-SR-{order.id}")
+    obs_id = _id_pratinjau(order.satusehat_observation_id, f"SIM-OBS-{order.id}")
+    peringatan = _peringatan_umum(r.pasien, r.dokter, r.satusehat_encounter_id)
+    resources = [("ServiceRequest", build_service_request(order, pid, eid, prid, org))]
+    if order.status == "selesai":
+        resources.append(("Observation", build_lab_observation(order, pid, eid, prid, org, sr_id)))
+        resources.append(("DiagnosticReport", build_diagnostic_report(order, pid, eid, obs_id, sr_id, prid, org)))
+    else:
+        peringatan.append("Hasil belum diisi: Observation dan DiagnosticReport baru dibentuk setelah hasil tersimpan.")
+    pemetaan = [("Jenis pemeriksaan", "ServiceRequest.code (LOINC)"), ("Pasien", "subject"),
+                ("Kunjungan", "encounter"), ("Dokter pemesan", "requester"),
+                ("Nilai hasil", "Observation.valueQuantity"), ("Satuan", "UCUM")]
+    return resources, peringatan, pemetaan
+
+
+def _payload_diagnosis(rme):
+    if not rme.kode_icd:
+        raise ValueError("Kode ICD-10 belum dipilih pada catatan ini.")
+    org = satusehat_config()["organization_id"] or ORG_SIMULASI
+    enc = rme.satusehat_encounter_id or (rme.rawat.satusehat_encounter_id if rme.rawat else None)
+    prac = rme.satusehat_practitioner_id or (rme.dokter.satusehat_ihs_id if rme.dokter else None)
+    icd = Icd10.query.filter_by(kode=rme.kode_icd).first()
+    data = {"id": rme.id, "kode_icd": rme.kode_icd, "nama_icd": icd.nama if icd else rme.diagnosa,
+            "diagnosa": rme.diagnosa, "waktu": rme.waktu, "patient_name": rme.pasien.nama,
+            "practitioner_name": rme.dokter.nama if rme.dokter else ""}
+    condition = build_condition(
+        data, _id_pratinjau(rme.pasien.satusehat_ihs_id, f"SIM-PS-{rme.pasien_id:04d}"),
+        _id_pratinjau(enc, f"SIM-ENC-{rme.rawat_id or rme.id}"),
+        _id_pratinjau(prac, f"SIM-DR-{rme.dokter_id:04d}"), org)
+    peringatan = _peringatan_umum(rme.pasien, rme.dokter, enc)
+    pemetaan = [("Kode ICD-10", "Condition.code.coding"), ("Nama diagnosis", "code.text"),
+                ("Pasien", "subject"), ("Kunjungan", "encounter"), ("Waktu", "recordedDate")]
+    return [("Condition", condition)], peringatan, pemetaan
+
+
+def _payload_vital(rme):
+    org = satusehat_config()["organization_id"] or ORG_SIMULASI
+    enc = rme.satusehat_encounter_id or (rme.rawat.satusehat_encounter_id if rme.rawat else None)
+    prac = rme.satusehat_practitioner_id or (rme.dokter.satusehat_ihs_id if rme.dokter else None)
+    observations = build_observations(
+        {"waktu": rme.waktu.isoformat(timespec="seconds") + "+07:00",
+         "tekanan_darah": rme.tekanan_darah, "nadi": rme.nadi, "suhu": rme.suhu,
+         "respirasi": rme.respirasi, "spo2": rme.spo2, "berat_badan": rme.berat_badan,
+         "tinggi_badan": rme.tinggi_badan, "pemeriksaan": rme.pemeriksaan},
+        _id_pratinjau(rme.pasien.satusehat_ihs_id, f"SIM-PS-{rme.pasien_id:04d}"),
+        _id_pratinjau(prac, f"SIM-DR-{rme.dokter_id:04d}"),
+        _id_pratinjau(enc, f"SIM-ENC-{rme.rawat_id or rme.id}"), org, rme.id)
+    if not observations:
+        raise ValueError("Catatan ini belum punya tanda vital atau pemeriksaan fisik.")
+    pemetaan = [("Tekanan darah", "LOINC 8480-6 dan 8462-4"), ("Nadi", "LOINC"), ("Suhu", "LOINC"),
+                ("Respirasi dan SpO2", "LOINC"), ("Berat dan tinggi", "LOINC")]
+    return [(f"Observation: {o['code']['coding'][0].get('display', '')}", o) for o in observations], \
+        _peringatan_umum(rme.pasien, rme.dokter, enc), pemetaan
+
+
+@app.route("/payload/<jenis>/<int:id>")
+@login_required
+def payload_fhir(jenis, id):
+    """Isi resource FHIR yang dibentuk SIMRS untuk satu data. Hanya menampilkan, tidak mengirim apa pun."""
+    peta = {"resep": (ResepItem, "lihat_resep", _payload_resep),
+            "lab": (OrderLab, "lihat_hasil_lab", _payload_lab),
+            "diagnosis": (Rme, None, _payload_diagnosis),
+            "vital": (Rme, None, _payload_vital)}
+    if jenis not in peta:
+        abort(404)
+    model, aksi, pembuat = peta[jenis]
+    if aksi and not bisa(aksi):
+        abort(403)
+    objek = db.get_or_404(model, id)
+    try:
+        resources, peringatan, pemetaan = pembuat(objek)
+    except ValueError as exc:
+        return jsonify(error=str(exc), resources=[], peringatan=[], pemetaan=[])
+    return jsonify(
+        simulasi=not satusehat_siap(), peringatan=peringatan, pemetaan=pemetaan,
+        resources=[{"tipe": t, "json": json.dumps(b, indent=2, ensure_ascii=False)} for t, b in resources])
+
+
 @app.errorhandler(400)
 @app.errorhandler(403)
 @app.errorhandler(404)

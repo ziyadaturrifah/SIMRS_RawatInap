@@ -100,5 +100,49 @@
   setInterval(updateClock, 1000);
 })();
 </script>
+<script>
+(function(){
+  function el(tag, cls, text){ const e=document.createElement(tag); if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
+  document.addEventListener('click', async function(ev){
+    const btn = ev.target.closest('.btn-payload');
+    if(!btn) return;
+    const host = btn.dataset.host ? document.querySelector(btn.dataset.host) : null;
+    const key = 'payload-' + btn.dataset.payload + '-' + btn.dataset.id;
+    const lama = document.getElementById(key);
+    if(lama){ lama.remove(); btn.setAttribute('aria-expanded','false'); return; }
+    if(host) host.innerHTML = '';
+    btn.setAttribute('aria-expanded','true');
+    const panel = el('div','payload-panel'); panel.id = key;
+    panel.appendChild(el('p','small text-muted mb-0','Memuat payload...'));
+    if(host) host.appendChild(panel); else btn.insertAdjacentElement('afterend', panel);
+    try {
+      const res = await fetch(btn.dataset.url, {headers:{'Accept':'application/json'}});
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      const d = await res.json();
+      panel.innerHTML = '';
+      const head = el('div','payload-head');
+      head.appendChild(el('strong', '', 'Payload FHIR R4'));
+      head.appendChild(el('span','payload-badge ' + (d.simulasi ? 'sim' : 'live'), d.simulasi ? 'Simulasi, tidak dikirim' : 'Siap dikirim'));
+      panel.appendChild(head);
+      if(d.error){ panel.appendChild(el('p','small text-danger mb-0', d.error)); return; }
+      if(d.peringatan.length){ const ul = el('ul','payload-warn'); d.peringatan.forEach(p => ul.appendChild(el('li','',p))); panel.appendChild(ul); }
+      if(d.pemetaan.length){
+        const tb = el('table','payload-map');
+        d.pemetaan.forEach(r => { const tr = el('tr'); tr.appendChild(el('td','',r[0])); tr.appendChild(el('td','code',r[1])); tb.appendChild(tr); });
+        panel.appendChild(tb);
+      }
+      d.resources.forEach(r => {
+        const bar = el('div','payload-bar');
+        bar.appendChild(el('span','payload-type', r.tipe));
+        const salin = el('button','btn btn-link btn-sm p-0','Salin'); salin.type='button';
+        salin.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.json); salin.textContent='Tersalin'; setTimeout(()=>salin.textContent='Salin',1500);} catch(e){ salin.textContent='Gagal'; } });
+        bar.appendChild(salin);
+        panel.appendChild(bar);
+        panel.appendChild(el('pre','payload-json', r.json));
+      });
+    } catch(e){ panel.innerHTML=''; panel.appendChild(el('p','small text-danger mb-0','Gagal memuat payload: ' + e.message)); }
+  });
+})();
+</script>
 </body>
 </html>
