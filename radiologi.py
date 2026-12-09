@@ -4,6 +4,8 @@ Batas modul: rawat inap hanya memesan, memantau status, menyiapkan pasien, dan m
 Pengambilan gambar, penyimpanan citra (DICOM/PACS) dan penulisan bacaan adalah pekerjaan unit Radiologi.
 """
 
+from datetime import timedelta
+
 KATALOG_RADIOLOGI = [
     {"nama": "Rontgen Toraks (PA)", "sinar": True, "kontras": False,
      "persiapan": "Lepas perhiasan dan benda logam di dada."},
@@ -45,10 +47,30 @@ GAMBAR_CONTOH = {
 
 RADIOLOG_CONTOH = "dr. Rina Hapsari, Sp.Rad"
 
+# Lama kerja unit Radiologi dalam menit, patokan SPM RS (Kepmenkes 129/2008): hasil foto toraks <= 3 jam.
+# (order diterima dan dijadwalkan, jadwal periksa dihitung dari waktu pesan, hasil keluar dihitung dari waktu periksa)
+DURASI_RADIOLOGI = {
+    "rontgen": {"Biasa": (20, 60, 90), "Cito": (5, 20, 40)},
+    "usg": {"Biasa": (30, 180, 60), "Cito": (10, 45, 30)},
+    "ct": {"Biasa": (20, 90, 120), "Cito": (5, 30, 45)},
+    "mri": {"Biasa": (60, 300, 180), "Cito": (15, 90, 60)},
+}
+MENIT_ANTAR = 10    # pasien diantar ke Radiologi setelah perawat menandai siap
+MENIT_DINILAI = 15  # gambar mulai dinilai dokter radiologi setelah pasien diperiksa
+
 
 def katalog_radiologi(nama):
     """Data pemeriksaan dari katalog, atau None kalau tidak ada."""
     return next((k for k in KATALOG_RADIOLOGI if k["nama"] == nama), None)
+
+
+def durasi_radiologi(nama, urgensi):
+    """(diterima, jadwal, hasil) sebagai timedelta untuk satu jenis pemeriksaan dan urgensi."""
+    n = (nama or "").lower()
+    jenis = ("usg" if n.startswith("usg") else "ct" if n.startswith("ct ")
+             else "mri" if n.startswith("mri") else "rontgen")
+    menit = DURASI_RADIOLOGI[jenis]["Cito" if urgensi == "Cito" else "Biasa"]
+    return tuple(timedelta(minutes=m) for m in menit)
 
 
 def perlu_status_hamil(nama_pemeriksaan, jenis_kelamin, umur):
@@ -62,15 +84,15 @@ def langkah_radiologi(tahap, batal=False, siap=False, perawat=False, hasil_baru=
     if batal:
         return "Order dibatalkan."
     if tahap == 0:
-        return "Langkah berikutnya: menunggu unit Radiologi menjadwalkan pemeriksaan."
+        return "Langkah berikutnya: unit Radiologi menerima dan menjadwalkan order."
     if tahap == 1 and not siap:
         if perawat:
             return "Tugas Anda: siapkan pasien sesuai petunjuk, lalu tekan Pasien siap diantar."
         return "Langkah berikutnya: perawat menyiapkan pasien."
     if tahap == 1:
-        return "Pasien sudah siap. Menunggu dipanggil unit Radiologi."
+        return "Pasien sudah siap. Menunggu dipanggil unit Radiologi sesuai jadwal."
     if tahap == 2:
-        return "Pasien sudah diperiksa. Menunggu dokter radiologi menilai gambar."
+        return "Pasien sedang diperiksa di unit Radiologi."
     if tahap == 3:
         return "Gambar sedang dinilai dokter radiologi. Hasil akan muncul di sini."
     if hasil_baru:

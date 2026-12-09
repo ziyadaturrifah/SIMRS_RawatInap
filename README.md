@@ -127,12 +127,13 @@ yang belum dicatat hari ini.
 
 ### Radiologi
 - Dokter memesan pemeriksaan radiologi dari detail rawat inap: jenis pemeriksaan, urgensi (Biasa/Cito), alasan pemeriksaan, dan status kehamilan (hanya untuk sinar-X pada pasien perempuan usia 10-55 tahun). Persiapan pasien tampil otomatis.
-- Order melewati 5 tahap: Dipesan, Dijadwalkan, Diperiksa, Dinilai dokter radiologi, Hasil keluar. Perawat menandai "Pasien siap diantar"; pemesan dapat membatalkan order sebelum pasien diperiksa. Tombol "(demo) lanjutkan tahap" mensimulasikan kerja unit Radiologi.
+- Order melewati 5 tahap: Dipesan, Dijadwalkan, Diperiksa, Dinilai dokter radiologi, Hasil keluar. Perawat menandai "Pasien siap diantar"; pemesan dapat membatalkan order sebelum pasien diperiksa.
+- Kerja unit Radiologi disimulasikan menurut waktu, tanpa tombol: tahap maju sendiri dan setiap order menampilkan perkiraan hasil keluar. Tahap Diperiksa baru terjadi setelah perawat menandai pasien siap. Patokan waktu mengikuti SPM RS (Kepmenkes 129/2008, hasil foto toraks <= 3 jam): Rontgen Biasa dijadwalkan sekitar 1 jam setelah dipesan dan hasilnya keluar 1,5 jam setelah diperiksa; Rontgen Cito dijadwalkan 20 menit setelah dipesan dan hasilnya keluar 40 menit setelah diperiksa; USG, CT dan MRI lebih lama. Durasi dapat diubah di `DURASI_RADIOLOGI` (`radiologi.py`).
 - Hasil (gambar + kesimpulan) hanya terlihat oleh dokter pemesan, DPJP, dan perawat. Admin hanya melihat status. Dokter lain tidak melihat order. Hasil dapat dicetak atau disimpan sebagai PDF.
 - ServiceRequest SATUSEHAT hanya disimulasikan (ID `SIM-SR-...`). Data contoh dibuat untuk pasien Nur Aini.
 
 #### Sumber gambar contoh radiologi
-Gambar di `static/radiologi/` adalah citra publik, bukan milik pasien di aplikasi ini. Kesimpulan pada data contoh diambil dari label sumber, bukan bacaan dokter.
+Gambar di `static/radiologi/` adalah citra publik, bukan milik pasien di aplikasi ini. Sumbernya dicantumkan di sini (tidak ditampilkan di halaman hasil). Kesimpulan pada data contoh diambil dari label sumber, bukan bacaan dokter.
 - `nih-00000001_000.png`: NIH ChestX-ray dataset, disediakan oleh NIH Clinical Center (https://nihcc.app.box.com/v/ChestXray-NIHCC). Wang X, Peng Y, Lu L, Lu Z, Bagheri M, Summers RM. ChestX-ray8: Hospital-scale Chest X-ray Database and Benchmarks on Weakly-Supervised Classification and Localization of Common Thorax Diseases. IEEE CVPR 2017, hlm. 3462-3471. Label sumber: Cardiomegaly.
 - `ccby-41182_2020_203_fig5.jpg`: Gambar 5 dari artikel Tropical Medicine and Health, doi:10.1186/s41182-020-00203-0, lisensi CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), diperoleh melalui https://github.com/ieee8023/covid-chestxray-dataset. Gambar tidak diubah, hanya ditampilkan dalam ukuran berbeda.
 
