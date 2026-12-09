@@ -4,7 +4,10 @@ import unittest
 
 os.environ["DATABASE_URL"] = "sqlite://"
 
-from app import OrderRadiologi, RawatInap, User, akses_radiologi, app, db
+from datetime import datetime, timedelta
+
+from app import (OrderRadiologi, RawatInap, User, akses_radiologi, app, db, jalankan_radiologi,
+                 perkiraan_hasil_radiologi)
 from radiologi import katalog_radiologi, langkah_radiologi, perlu_status_hamil
 from werkzeug.security import generate_password_hash
 
@@ -68,3 +71,28 @@ class AksesRadiologiTests(unittest.TestCase):
             oid = o.id
         self.assertEqual(self.client_as("lain").get(f"/radiologi/{oid}/cetak").status_code, 403)
         self.assertEqual(self.client_as("dokter").get(f"/radiologi/{oid}/cetak").status_code, 200)
+
+
+class WaktuRadiologiTests(unittest.TestCase):
+    def test_tahap_maju_sesuai_waktu_dan_menunggu_perawat(self):
+        kini = datetime(2026, 12, 9, 12, 0)
+        o = OrderRadiologi(pemeriksaan="Rontgen Toraks (PA)", urgensi="Biasa", tahap=0,
+                           waktu_dipesan=kini - timedelta(hours=3), dibatalkan=False)
+        self.assertTrue(jalankan_radiologi(o, kini))
+        self.assertEqual(o.tahap, 1)  # tanpa perawat, pasien tidak diperiksa
+        self.assertEqual(o.jadwal, kini - timedelta(hours=2))
+        self.assertIsNotNone(perkiraan_hasil_radiologi(o, kini))
+        o.siap_pada = kini - timedelta(hours=2, minutes=40)
+        jalankan_radiologi(o, kini)
+        self.assertEqual(o.tahap, 4)
+        self.assertEqual(o.waktu_diperiksa, kini - timedelta(hours=2))
+        self.assertEqual(o.waktu_hasil, kini - timedelta(minutes=30))
+        self.assertTrue(o.gambar)
+        self.assertIsNone(perkiraan_hasil_radiologi(o, kini))
+
+    def test_order_baru_belum_maju(self):
+        kini = datetime(2026, 12, 9, 12, 0)
+        o = OrderRadiologi(pemeriksaan="MRI Kepala", urgensi="Cito", tahap=0,
+                           waktu_dipesan=kini - timedelta(minutes=5), dibatalkan=False)
+        self.assertFalse(jalankan_radiologi(o, kini))
+        self.assertEqual(o.tahap, 0)

@@ -31,7 +31,7 @@
         </div>
         <div class="col-12">
           <label class="form-label" for="radAlasan">Alasan pemeriksaan <small class="text-muted">(keterangan klinis)</small></label>
-          <input class="form-control" id="radAlasan" name="alasan" maxlength="255" required placeholder="Apa yang ingin diketahui? Contoh: curiga ada cairan di paru kiri?">
+          <input class="form-control" id="radAlasan" name="alasan" maxlength="255" required placeholder="Gejala/temuan dan dugaan. Contoh: Batuk, ronki paru kanan. Susp. pneumonia.">
         </div>
         {% if radiologi.tanya_hamil %}
         <div class="col-12" id="radHamil" hidden>
@@ -73,6 +73,9 @@
     </div>
 
     <p class="small fw-semibold rounded px-3 py-2 mt-2 mb-2" style="{{ 'background:#FBE7EC;color:#A33452' if x.aksi else 'background:#F4F6FD;color:#3E5BA3' }}">{{ x.langkah }}</p>
+    {% if x.perkiraan %}
+    <p class="small mb-2"><strong>Perkiraan hasil keluar:</strong> {{ x.perkiraan|tglwaktu }}{% if x.tunggu_perawat %} <span class="text-muted">(bila pasien siap sebelum jadwal{% if o.jadwal %} {{ o.jadwal.strftime('%H:%M') }}{% endif %})</span>{% endif %}</p>
+    {% endif %}
 
     {% if not o.dibatalkan %}
     <div class="d-flex flex-wrap align-items-center gap-2 small text-muted">
@@ -117,9 +120,6 @@
           {% endif %}
           <span class="text-muted">{% if x.dilihat %}Sudah dilihat: {% for nama, w in x.dilihat.items() %}{{ nama }} ({{ w }}){{ ', ' if not loop.last }}{% endfor %}{% else %}Belum dilihat dokter{% endif %}</span>
         </div>
-        {% if o.sumber_gambar %}
-        <details class="mt-1"><summary class="text-muted">Sumber gambar</summary><span class="text-muted">{{ o.sumber_gambar }}</span></details>
-        {% endif %}
       </div>
     </div>
     {% if x.ada_gambar %}
@@ -141,9 +141,6 @@
     <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
       {% if x.bisa_batal %}
       <form method="post" action="{{ url_for('radiologi_batal', id=o.id) }}" onsubmit="return confirm('Batalkan order ini?')">{{ csrf() }}<button class="btn btn-sm btn-outline-danger">Batalkan order</button></form>
-      {% endif %}
-      {% if not o.dibatalkan and o.tahap < 4 %}
-      <form method="post" action="{{ url_for('radiologi_demo', id=o.id) }}" class="ms-auto">{{ csrf() }}<button class="btn btn-link btn-sm text-muted">(demo) lanjutkan tahap</button></form>
       {% endif %}
     </div>
   </article>

@@ -28,8 +28,9 @@ from sqlalchemy import case, func, inspect, or_
 from werkzeug.security import check_password_hash, generate_password_hash
 from bidang import KONDISI_LAINNYA, KONDISI_PER_BIDANG, bidang_kondisi, bidang_sesuai, gabung_diagnosa
 from data_dummy import PASIEN_DUMMY
-from radiologi import (GAMBAR_CONTOH, KATALOG_RADIOLOGI, RADIOLOG_CONTOH, STATUS_HAMIL, TAHAP_RADIOLOGI,
-                       URGENSI_RADIOLOGI, katalog_radiologi, langkah_radiologi, perlu_status_hamil)
+from radiologi import (GAMBAR_CONTOH, KATALOG_RADIOLOGI, MENIT_ANTAR, MENIT_DINILAI, RADIOLOG_CONTOH,
+                       STATUS_HAMIL, TAHAP_RADIOLOGI, URGENSI_RADIOLOGI, durasi_radiologi, katalog_radiologi,
+                       langkah_radiologi, perlu_status_hamil)
 from katalog_klinis import (KATALOG_ALERGEN, KATEGORI_ALERGI, KEPARAHAN_ALERGI,
                             MASTER_ICD10_SEED, SISTEM_KFA, SISTEM_SNOMED,
                             urai_teks_alergi_lama)
@@ -1494,10 +1495,56 @@ def gambar_tersedia(path):
     return bool(path) and os.path.exists(os.path.join(app.static_folder, path))
 
 
+def jalankan_radiologi(o, kini=None):
+    """Simulasi kerja unit Radiologi menurut waktu: tahap maju sendiri, tanpa tombol.
+
+    Tahap Diperiksa baru terjadi setelah perawat menandai pasien siap diantar.
+    Waktu yang dicatat adalah waktu kejadiannya, bukan waktu halaman dibuka. Mengembalikan True bila ada perubahan.
+    """
+    if o.dibatalkan or o.tahap >= 4 or not o.waktu_dipesan:
+        return False
+    kini = kini or datetime.now()
+    terima, slot, baca = durasi_radiologi(o.pemeriksaan, o.urgensi)
+    awal = o.tahap
+    if o.tahap == 0 and kini >= o.waktu_dipesan + terima:
+        o.tahap, o.waktu_dijadwalkan = 1, o.waktu_dipesan + terima
+    if o.tahap >= 1 and not o.jadwal:
+        o.jadwal = o.waktu_dipesan + slot
+    if o.tahap == 1 and o.siap_pada:
+        periksa = max(o.jadwal, o.siap_pada + timedelta(minutes=MENIT_ANTAR))
+        if kini >= periksa:
+            o.tahap, o.waktu_diperiksa = 2, periksa
+    if o.tahap == 2 and kini >= o.waktu_diperiksa + timedelta(minutes=MENIT_DINILAI):
+        o.tahap, o.waktu_dinilai = 3, o.waktu_diperiksa + timedelta(minutes=MENIT_DINILAI)
+    if o.tahap == 3 and kini >= o.waktu_diperiksa + baca:
+        o.tahap, o.waktu_hasil, o.radiolog = 4, o.waktu_diperiksa + baca, RADIOLOG_CONTOH
+        if o.pemeriksaan.startswith("Rontgen"):
+            contoh = GAMBAR_CONTOH["ccby"]
+            o.gambar, o.kesimpulan, o.sumber_gambar = contoh["file"], contoh["kesimpulan"], contoh["sumber"]
+        else:
+            o.kesimpulan = "Gambar dan kesimpulan lengkap dibuka di sistem Radiologi."
+    return o.tahap != awal
+
+
+def perkiraan_hasil_radiologi(o, kini=None):
+    """Perkiraan waktu hasil keluar, atau None bila order selesai atau dibatalkan."""
+    if o.dibatalkan or o.tahap >= 4 or not o.waktu_dipesan:
+        return None
+    kini = kini or datetime.now()
+    _, slot, baca = durasi_radiologi(o.pemeriksaan, o.urgensi)
+    if o.waktu_diperiksa:
+        return o.waktu_diperiksa + baca
+    jadwal = o.jadwal or o.waktu_dipesan + slot
+    return max(jadwal, (o.siap_pada or kini) + timedelta(minutes=MENIT_ANTAR)) + baca
+
+
 def konteks_radiologi(r):
     """Data panel radiologi untuk pengguna yang sedang login."""
     orders = []
     perawat = g.user.role == "perawat"
+    kini = datetime.now()
+    if any([jalankan_radiologi(o, kini) for o in r.order_radiologi]):
+        db.session.commit()
     for o in r.order_radiologi:
         a = akses_radiologi(o)
         if not a["lihat_order"]:
@@ -1512,6 +1559,8 @@ def konteks_radiologi(r):
             "persiapan": kat.get("persiapan", ""), "bisa_siap": perawat and perlu_siap,
             "bisa_batal": a["pemesan"] and not o.dibatalkan and o.tahap < 2,
             "ada_gambar": gambar_tersedia(o.gambar), "dilihat": dilihat,
+            "perkiraan": perkiraan_hasil_radiologi(o, kini),
+            "tunggu_perawat": not o.dibatalkan and o.tahap <= 1 and not o.siap_pada,
             "riwayat": [(TAHAP_RADIOLOGI[i], w) for i, w in enumerate(o.waktu_tahap) if w],
         })
     orders.sort(key=lambda x: 0 if x["aksi"] else 1)
@@ -1523,6 +1572,8 @@ def konteks_radiologi(r):
 
 def _ambil_order_radiologi(id):
     o = db.get_or_404(OrderRadiologi, id)
+    if jalankan_radiologi(o):
+        db.session.commit()
     return o, url_for("rawat_detail", id=o.rawat_id) + "#radiologi"
 
 
@@ -1602,35 +1653,6 @@ def radiologi_dilihat(id):
     d[g.user.nama] = f"{datetime.now():%d/%m/%Y %H:%M}"
     o.dilihat = json.dumps(d)
     db.session.commit()
-    return redirect(tujuan)
-
-
-@app.route("/radiologi/<int:id>/demo", methods=["POST"])
-@izin_wajib("lihat_radiologi")
-def radiologi_demo(id):
-    """Demo: meniru kiriman status dari unit Radiologi, satu tahap setiap klik."""
-    o, tujuan = _ambil_order_radiologi(id)
-    if not akses_radiologi(o)["lihat_order"]:
-        abort(403)
-    if o.dibatalkan or o.tahap >= 4:
-        return redirect(tujuan)
-    kini = datetime.now()
-    o.tahap += 1
-    if o.tahap == 1:
-        o.waktu_dijadwalkan, o.jadwal = kini, kini + timedelta(hours=1)
-    elif o.tahap == 2:
-        o.waktu_diperiksa = kini
-    elif o.tahap == 3:
-        o.waktu_dinilai = kini
-    else:
-        o.waktu_hasil, o.radiolog = kini, RADIOLOG_CONTOH
-        if o.pemeriksaan.startswith("Rontgen"):
-            contoh = GAMBAR_CONTOH["ccby"]
-            o.gambar, o.kesimpulan, o.sumber_gambar = contoh["file"], contoh["kesimpulan"], contoh["sumber"]
-        else:
-            o.kesimpulan = "Gambar dan kesimpulan lengkap dibuka di sistem Radiologi."
-    db.session.commit()
-    flash(f"(Demo) {o.no_order}: {TAHAP_RADIOLOGI[o.tahap]}.", "success")
     return redirect(tujuan)
 
 
@@ -2827,11 +2849,11 @@ def tambah_radiologi_dummy():
     """Order radiologi contoh: hanya untuk pasien Nur Aini (DPJP dokter demo), dibuat sekali saja."""
     dokter_user = User.query.filter_by(role="dokter").order_by(User.id).first()
     perawat_user = User.query.filter_by(role="perawat").order_by(User.id).first()
-    if not dokter_user or OrderRadiologi.query.filter_by(pemesan_id=dokter_user.id).first():
+    if not dokter_user:
         return
     r = (RawatInap.query.join(Pasien).filter(Pasien.nama == "Nur Aini", RawatInap.status == "dirawat")
          .order_by(RawatInap.tgl_masuk.desc()).first())
-    if not r:
+    if not r or any(o.pemesan_id == dokter_user.id for o in r.order_radiologi):
         return
 
     def tambah(**data):
@@ -2841,24 +2863,18 @@ def tambah_radiologi_dummy():
         db.session.add(o)
         db.session.flush()
 
-    kini = datetime.now().replace(second=0, microsecond=0)
-    m = r.tgl_masuk + timedelta(minutes=40)
+    m = r.tgl_masuk.replace(second=0, microsecond=0) + timedelta(hours=2)
     nih = GAMBAR_CONTOH["nih"]
     hamil = "Tidak hamil" if perlu_status_hamil("Rontgen Toraks (PA)", r.pasien.jenis_kelamin, r.pasien.umur) else None
     tambah(rawat=r, pemeriksaan="Rontgen Toraks (PA)", urgensi="Biasa",
-           alasan="Sesak saat aktivitas dan kaki bengkak, curiga kelainan jantung?", status_hamil=hamil,
+           alasan="Sesak saat aktivitas, edema tungkai. Susp. kardiomegali.", status_hamil=hamil,
            pemesan_id=dokter_user.id, pemesan_nama=dokter_user.nama, tahap=4, waktu_dipesan=m,
-           waktu_dijadwalkan=m + timedelta(minutes=20), jadwal=m + timedelta(minutes=80),
-           siap_oleh=perawat_user.nama if perawat_user else None, siap_pada=m + timedelta(minutes=70),
-           waktu_diperiksa=m + timedelta(minutes=90), waktu_dinilai=m + timedelta(hours=3, minutes=20),
-           waktu_hasil=m + timedelta(hours=3, minutes=35), radiolog=RADIOLOG_CONTOH,
+           waktu_dijadwalkan=m + timedelta(minutes=20), jadwal=m + timedelta(minutes=60),
+           siap_oleh=perawat_user.nama if perawat_user else None, siap_pada=m + timedelta(minutes=45),
+           waktu_diperiksa=m + timedelta(minutes=60), waktu_dinilai=m + timedelta(minutes=75),
+           waktu_hasil=m + timedelta(minutes=150), radiolog=RADIOLOG_CONTOH,
            gambar=nih["file"], kesimpulan=nih["kesimpulan"], sumber_gambar=nih["sumber"],
            dilihat=json.dumps({dokter_user.nama: f"{m + timedelta(hours=4):%d/%m/%Y %H:%M}"}))
-    tambah(rawat=r, pemeriksaan="Rontgen Toraks (PA)", urgensi="Cito",
-           alasan="Demam tinggi dan sesak memberat, curiga pneumonia?", status_hamil=hamil,
-           pemesan_id=dokter_user.id, pemesan_nama=dokter_user.nama, tahap=1,
-           waktu_dipesan=kini - timedelta(minutes=80), waktu_dijadwalkan=kini - timedelta(minutes=60),
-           jadwal=kini + timedelta(minutes=30))
     db.session.commit()
 
 
@@ -3117,7 +3133,7 @@ def seed():
         (5, 5, ("Melati 201", 2), 6, "Diabetes melitus tipe 2 dengan hiperglikemia", "E11.9",
          "Atur diet DM 1700 kkal, koreksi gula darah, edukasi", "Insulin aspart sesuai skala; Insulin glargine 10 IU malam",
          "Cek gula darah 4x sehari", ("140/90", 92, 36.8, 20, 97), None, None),
-        (6, 0, ("Dahlia 303", 1), 1, "Demam tifoid", "A01.0",
+        (6, 0, ("Dahlia 303", 1), 4, "Demam tifoid", "A01.0",
          "Tirah baring, diet lunak, observasi demam", "Ceftriaxone 2 g IV 1x1; Paracetamol 500 mg 3x1",
          "Pemasangan infus, tes Widal dan Tubex", ("110/70", 84, 38.9, 20, 98), None, None),
         (9, 12, ("Anggrek 102", 1), 4, "Infark miokard akut (STEMI anterior)", "I21.9",
