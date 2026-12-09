@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf, status with context %}
+{% from "_payload.html" import tombol_payload with context %}
 {% block title %}{{ r.pasien.nama }}{% endblock %}
 {% block header %}
 <div>
@@ -162,6 +163,7 @@
         {% else %}
         <p class="lab-reference mb-0">Hasil belum diisi.</p>
         {% endif %}
+        {{ tombol_payload('lab', order.id) }}
         {% if bisa('kirim_lab') %}
         {% set siap_kirim_lab = not mode_simulasi and r.satusehat_encounter_id and not r.satusehat_encounter_id.startswith('SIM-') and r.pasien.satusehat_ihs_id and r.dokter.satusehat_ihs_id %}
         <form method="post" action="{{ url_for('lab_kirim_satusehat', id=order.id) }}" class="lab-send-form">
@@ -287,6 +289,7 @@
         {% set warning_alergi = peringatan_alergi_obat(r.pasien.alergi, item.obat) %}
         {% if warning_alergi %}<div class="alert alert-warning py-2">{{ warning_alergi }}</div>{% endif %}
         {% if item.satusehat_response %}<p class="small {% if item.satusehat_status == 'simulasi' %}text-primary{% else %}text-danger{% endif %}">{{ item.satusehat_response }}</p>{% endif %}
+        {{ tombol_payload('resep', item.id) }}
         {% if bisa('kirim_resep') %}
         {% set siap_kirim_resep = satusehat_resep_siap and r.satusehat_encounter_id and not r.satusehat_encounter_id.startswith('SIM-') and r.pasien.satusehat_ihs_id and r.dokter.satusehat_ihs_id and item.obat.kode_kfa %}
         <form method="post" action="{{ url_for('resep_kirim_satusehat', id=item.id) }}">

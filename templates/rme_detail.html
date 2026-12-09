@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_macros.html" import csrf with context %}
+{% from "_payload.html" import tombol_payload with context %}
 {% block title %}RME {{ r.pasien.nama }}{% endblock %}
 {% block header %}
 <div><h1>Catatan rekam medis</h1>
@@ -7,6 +8,8 @@
 <div class="head-actions">
   <button class="btn btn-outline-secondary" onclick="window.print()">Cetak</button>
   {% if boleh_ubah %}<a class="btn btn-primary" href="{{ url_for('rme_ubah', id=r.id) }}">Ubah catatan</a>{% endif %}
+  {% if r.kode_icd %}{{ tombol_payload('diagnosis', r.id, 'Payload Condition', '#payload-rme') }}{% endif %}
+  {{ tombol_payload('vital', r.id, 'Payload tanda vital', '#payload-rme') }}
   {% if bisa('tulis_rme') and r.kode_icd %}
   <form method="post" action="{{ url_for('rme_kirim_diagnosis', id=r.id) }}">{{ csrf() }}
     <button class="btn btn-outline-primary">{{ 'Catat Condition (simulasi)' if mode_simulasi else 'Kirim Diagnosis (Condition)' }}</button>
@@ -17,6 +20,7 @@
 </div>
 {% endblock %}
 {% block content %}
+<div id="payload-rme"></div>
 {% if r.pasien.alergi_items %}
 <div class="alert alert-warning">
   <strong>Alergi pasien:</strong>

@@ -1,0 +1,3 @@
+{% macro tombol_payload(jenis, id, label="Lihat payload FHIR", host="") %}
+<button type="button" class="btn btn-outline-secondary btn-sm btn-payload" data-payload="{{ jenis }}" data-id="{{ id }}" data-url="{{ url_for('payload_fhir', jenis=jenis, id=id) }}"{% if host %} data-host="{{ host }}"{% endif %} aria-expanded="false">&lt;/&gt; {{ label }}</button>
+{% endmacro %}
