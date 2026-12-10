@@ -83,6 +83,7 @@ app.config.update(
     SECRET_KEY=os.environ.get("SECRET_KEY", "ganti-ini-sebelum-dikumpulkan"),
     SQLALCHEMY_DATABASE_URI=DB_URI,
     SQLALCHEMY_ENGINE_OPTIONS={"pool_pre_ping": True, "pool_recycle": 280},
+    TEMPLATES_AUTO_RELOAD=True,
     SQLALCHEMY_TRACK_MODIFICATIONS=False,
 )
 db = SQLAlchemy(app)

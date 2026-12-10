@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Rawat inap{% endblock %} - SIMRS</title>
+  <link rel="icon" type="image/jpeg" href="{{ url_for('static', filename='logo-tekmed.jpg') }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet">
@@ -17,7 +18,7 @@
     <div class="nav-progress" id="navProgress" aria-hidden="true"></div>
     <div class="topbar-inner">
       <a class="brand" href="{{ url_for('dashboard') }}">
-        <span class="brand-mark" aria-hidden="true"><span>+</span></span>
+        <span class="brand-mark"><img src="{{ url_for('static', filename='logo-tekmed.jpg') }}" alt="Logo Teknologi Kedokteran"></span>
         <div><strong>SIMRS</strong><small>Rawat Inap</small></div>
       </a>
 
@@ -167,34 +168,58 @@
       });
   }
 
-  menu.querySelectorAll('a').forEach(a => {
+  // Preload menu utama di background setelah halaman siap agar klik langsung slide instan tanpa jeda
+  const menuLinks = Array.from(menu.querySelectorAll('a'));
+  function getMenuIndex(el) {
+    return menuLinks.indexOf(el);
+  }
+  function getActiveMenuIndex() {
+    return menuLinks.findIndex(a => a.classList.contains('on'));
+  }
+
+  menuLinks.forEach(a => {
     a.addEventListener('pointerenter', () => {
       if (isEligibleLink(a)) fetchHtml(a.href).catch(() => {});
     }, { passive: true });
   });
 
+  setTimeout(() => {
+    menuLinks.forEach(a => {
+      if (!a.classList.contains('on') && isEligibleLink(a)) {
+        fetchHtml(a.href).catch(() => {});
+      }
+    });
+  }, 350);
+
   function runInlineScripts(container) {
     container.querySelectorAll('script').forEach(oldScript => {
-      const s = document.createElement('script');
-      Array.from(oldScript.attributes).forEach(attr => s.setAttribute(attr.name, attr.value));
-      s.textContent = oldScript.textContent;
-      oldScript.replaceWith(s);
+      try {
+        const s = document.createElement('script');
+        Array.from(oldScript.attributes).forEach(attr => s.setAttribute(attr.name, attr.value));
+        s.textContent = oldScript.textContent;
+        oldScript.replaceWith(s);
+      } catch (_) {}
     });
   }
 
   function syncMenuActive(newDoc) {
     const newActive = newDoc.querySelector('.topbar .menu a.on');
     const targetPath = newActive ? new URL(newActive.href, window.location.href).pathname : null;
-    menu.querySelectorAll('a').forEach(a => {
+    menuLinks.forEach(a => {
       const p = new URL(a.href, window.location.href).pathname;
       a.classList.toggle('on', Boolean(targetPath && p === targetPath));
     });
     moveSlider(false);
   }
 
-  async function smoothNavigate(url, pushHistory) {
+  const ANIM_CLASSES = ['leave-left', 'leave-right', 'leave-pop', 'enter-left', 'enter-right', 'enter-pop'];
+
+  async function smoothNavigate(url, pushHistory, direction) {
     if (navBusy) return;
     navBusy = true;
+    const leaveCls = direction === 'next' ? 'leave-left' : direction === 'prev' ? 'leave-right' : 'leave-pop';
+    const enterCls = direction === 'next' ? 'enter-right' : direction === 'prev' ? 'enter-left' : 'enter-pop';
+
     const timer = setTimeout(() => {
       if (progress) { progress.classList.remove('done'); progress.classList.add('loading'); }
     }, 45);
@@ -202,9 +227,9 @@
       const [html] = await Promise.all([
         fetchHtml(url),
         new Promise(r => {
-          mainEl.classList.remove('is-entering');
-          mainEl.classList.add('is-leaving');
-          setTimeout(r, 130);
+          mainEl.classList.remove(...ANIM_CLASSES);
+          mainEl.classList.add(leaveCls);
+          setTimeout(r, 175);
         })
       ]);
       const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -219,9 +244,9 @@
       if (pushHistory) history.pushState({ simrsUrl: url }, '', url);
       window.scrollTo({ top: 0, behavior: 'instant' });
 
-      mainEl.classList.remove('is-leaving');
+      mainEl.classList.remove(...ANIM_CLASSES);
       void mainEl.offsetWidth;
-      mainEl.classList.add('is-entering');
+      mainEl.classList.add(enterCls);
     } catch (_) {
       window.location.href = url;
       return;
@@ -247,11 +272,17 @@
       return;
     }
     e.preventDefault();
-    smoothNavigate(targetUrl.href, true);
+    let dir = 'pop';
+    const targetIdx = getMenuIndex(a);
+    const activeIdx = getActiveMenuIndex();
+    if (targetIdx >= 0 && activeIdx >= 0) {
+      dir = targetIdx > activeIdx ? 'next' : 'prev';
+    }
+    smoothNavigate(targetUrl.href, true, dir);
   });
 
   document.addEventListener('submit', () => cache.clear());
-  window.addEventListener('popstate', () => smoothNavigate(window.location.href, false));
+  window.addEventListener('popstate', () => smoothNavigate(window.location.href, false, 'prev'));
 })();
 </script>
 <script>
