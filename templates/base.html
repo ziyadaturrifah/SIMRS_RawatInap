@@ -14,6 +14,7 @@
 <body class="peran-{{ user.role }}">
 <div class="shell">
   <header class="topbar">
+    <div class="nav-progress" id="navProgress" aria-hidden="true"></div>
     <div class="topbar-inner">
       <a class="brand" href="{{ url_for('dashboard') }}">
         <span class="brand-mark" aria-hidden="true"><span>+</span></span>
@@ -52,6 +53,7 @@
           <span>Master Obat</span>
         </a>
         {% endif %}
+        <span class="menu-slider" id="menuSlider" aria-hidden="true"></span>
       </nav>
 
       <div class="topbar-right">
@@ -98,6 +100,158 @@
   }
   updateClock();
   setInterval(updateClock, 1000);
+})();
+
+(function(){
+  const menu = document.querySelector('.topbar .menu');
+  const slider = document.getElementById('menuSlider');
+  const progress = document.getElementById('navProgress');
+  const mainEl = document.querySelector('main.main');
+  if (!menu || !mainEl) return;
+
+  function moveSlider(instant) {
+    if (!slider) return;
+    const active = menu.querySelector('a.on');
+    if (!active) {
+      slider.style.opacity = '0';
+      return;
+    }
+    menu.classList.add('has-slider');
+    if (instant) slider.style.transition = 'none';
+    const x = active.offsetLeft + 10;
+    const w = Math.max(0, active.offsetWidth - 20);
+    slider.style.width = w + 'px';
+    slider.style.transform = 'translateX(' + x + 'px)';
+    slider.style.opacity = '1';
+    if (instant) {
+      slider.getBoundingClientRect();
+      slider.style.transition = '';
+    }
+  }
+
+  requestAnimationFrame(() => moveSlider(true));
+  window.addEventListener('resize', () => moveSlider(true));
+
+  // Prefetch + Smooth PJAX transition antar menu & modul tanpa flicker putih
+  const cache = new Map();
+  const CACHE_TTL = 8000;
+  let navBusy = false;
+
+  function isEligibleLink(a) {
+    if (!a || !a.href) return false;
+    if (a.target && a.target !== '_self') return false;
+    if (a.hasAttribute('download') || a.getAttribute('href').startsWith('#')) return false;
+    if (a.dataset.noPjax !== undefined) return false;
+    let u;
+    try { u = new URL(a.href, window.location.href); } catch (_) { return false; }
+    if (u.origin !== window.location.origin) return false;
+    if (u.pathname === '/logout' || u.pathname === '/login') return false;
+    return true;
+  }
+
+  function fetchHtml(url) {
+    const cached = cache.get(url);
+    if (cached && (Date.now() - cached.ts) < CACHE_TTL) {
+      return Promise.resolve(cached.html);
+    }
+    return fetch(url, { credentials: 'same-origin', headers: { 'X-Requested-With': 'SIMRS-SmoothNav' } })
+      .then(res => {
+        if (!res.ok || res.redirected && new URL(res.url).pathname === '/login') {
+          throw new Error('fallback');
+        }
+        return res.text();
+      })
+      .then(html => {
+        cache.set(url, { html, ts: Date.now() });
+        return html;
+      });
+  }
+
+  menu.querySelectorAll('a').forEach(a => {
+    a.addEventListener('pointerenter', () => {
+      if (isEligibleLink(a)) fetchHtml(a.href).catch(() => {});
+    }, { passive: true });
+  });
+
+  function runInlineScripts(container) {
+    container.querySelectorAll('script').forEach(oldScript => {
+      const s = document.createElement('script');
+      Array.from(oldScript.attributes).forEach(attr => s.setAttribute(attr.name, attr.value));
+      s.textContent = oldScript.textContent;
+      oldScript.replaceWith(s);
+    });
+  }
+
+  function syncMenuActive(newDoc) {
+    const newActive = newDoc.querySelector('.topbar .menu a.on');
+    const targetPath = newActive ? new URL(newActive.href, window.location.href).pathname : null;
+    menu.querySelectorAll('a').forEach(a => {
+      const p = new URL(a.href, window.location.href).pathname;
+      a.classList.toggle('on', Boolean(targetPath && p === targetPath));
+    });
+    moveSlider(false);
+  }
+
+  async function smoothNavigate(url, pushHistory) {
+    if (navBusy) return;
+    navBusy = true;
+    const timer = setTimeout(() => {
+      if (progress) { progress.classList.remove('done'); progress.classList.add('loading'); }
+    }, 45);
+    try {
+      const [html] = await Promise.all([
+        fetchHtml(url),
+        new Promise(r => {
+          mainEl.classList.remove('is-entering');
+          mainEl.classList.add('is-leaving');
+          setTimeout(r, 130);
+        })
+      ]);
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      const nextMain = doc.querySelector('main.main');
+      if (!nextMain) throw new Error('fallback');
+
+      document.title = doc.title || document.title;
+      syncMenuActive(doc);
+      mainEl.innerHTML = nextMain.innerHTML;
+      runInlineScripts(mainEl);
+
+      if (pushHistory) history.pushState({ simrsUrl: url }, '', url);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+
+      mainEl.classList.remove('is-leaving');
+      void mainEl.offsetWidth;
+      mainEl.classList.add('is-entering');
+    } catch (_) {
+      window.location.href = url;
+      return;
+    } finally {
+      clearTimeout(timer);
+      if (progress) {
+        progress.classList.remove('loading');
+        progress.classList.add('done');
+        setTimeout(() => progress.classList.remove('done'), 220);
+      }
+      navBusy = false;
+    }
+  }
+
+  document.addEventListener('click', e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest('a');
+    if (!a || !isEligibleLink(a)) return;
+    const targetUrl = new URL(a.href, window.location.href);
+    if (targetUrl.href === window.location.href) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    e.preventDefault();
+    smoothNavigate(targetUrl.href, true);
+  });
+
+  document.addEventListener('submit', () => cache.clear());
+  window.addEventListener('popstate', () => smoothNavigate(window.location.href, false));
 })();
 </script>
 <script>
