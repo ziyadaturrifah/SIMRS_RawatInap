@@ -2094,9 +2094,24 @@ def pratinjau_teks(r):
     return json.dumps(encounter, indent=2, ensure_ascii=False), None, ringkasan_encounter(r, encounter)
 
 
+def isi_id_simulasi(r):
+    """Mode simulasi saja: lengkapi ID SATUSEHAT yang masih kosong (IHS pasien, IHS dokter DPJP,
+    dan Location tiap kamar yang pernah ditempati) dengan ID contoh berawalan SIM-, memakai format
+    yang sama dengan tombol simulasi manual. ID yang sudah terisi tidak diubah."""
+    if r.pasien and not r.pasien.satusehat_ihs_id:
+        r.pasien.satusehat_ihs_id = f"SIM-PS-{r.pasien.id:04d}"
+    if r.dokter and not r.dokter.satusehat_ihs_id:
+        r.dokter.satusehat_ihs_id = f"SIM-DR-{r.dokter.id:04d}"
+    for rb in r.riwayat_bed:
+        kamar = rb.bed.kamar
+        if kamar and not kamar.satusehat_location_id:
+            kamar.satusehat_location_id = f"SIM-LOC-{kamar.id:04d}"
+
+
 def simulasi_encounter(r, manual=False):
     """Mode simulasi (belum ada akun sandbox): Encounter dibentuk dan dicatat di SIMRS
     seolah-olah terkirim, tetapi tidak dikirim ke server SATUSEHAT."""
+    isi_id_simulasi(r)
     encounter, error = pratinjau_encounter(r)
     r.satusehat_dikirim_pada = datetime.now()
     if error:
@@ -3041,6 +3056,21 @@ def migrasi_data_klinis():
         db.session.commit()
 
 
+def lengkapi_id_simulasi_semua():
+    """Mode simulasi saja: isi ID SATUSEHAT contoh (berawalan SIM-) untuk semua pasien, dokter, dan kamar
+    yang masih kosong, agar kunjungan bisa tercatat tanpa mengisi satu per satu. Tidak dijalankan
+    bila kredensial SATUSEHAT sudah diatur, dan tidak mengubah ID yang sudah ada."""
+    if satusehat_siap():
+        return
+    for p in Pasien.query.filter(db.or_(Pasien.satusehat_ihs_id.is_(None), Pasien.satusehat_ihs_id == "")):
+        p.satusehat_ihs_id = f"SIM-PS-{p.id:04d}"
+    for d in Dokter.query.filter(db.or_(Dokter.satusehat_ihs_id.is_(None), Dokter.satusehat_ihs_id == "")):
+        d.satusehat_ihs_id = f"SIM-DR-{d.id:04d}"
+    for k in Kamar.query.filter(db.or_(Kamar.satusehat_location_id.is_(None), Kamar.satusehat_location_id == "")):
+        k.satusehat_location_id = f"SIM-LOC-{k.id:04d}"
+    db.session.commit()
+
+
 def seed():
     for kode, nama, bidang in MASTER_ICD10_SEED:
         ada_icd = Icd10.query.filter_by(kode=kode).first()
@@ -3439,6 +3469,7 @@ with app.app_context():
     tambah_pasien_dummy()
     tambah_radiologi_dummy()
     migrasi_data_klinis()
+    lengkapi_id_simulasi_semua()
 
 if __name__ == "__main__":
     app.run(
